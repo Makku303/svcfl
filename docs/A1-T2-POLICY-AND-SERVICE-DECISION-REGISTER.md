@@ -8,6 +8,26 @@ For each decision, the accountable owner must record the approved value or decis
 
 “Owner” below identifies the role accountable for obtaining the decision. An individual decision owner has not been named in the available project materials and must be assigned by the clinic or technical team.
 
+## Selected recommended directions — pending approval
+
+On 2026-12-11, the user selected the recommended proposal for each release-blocking decision. These selections record the preferred direction for planning; they are not clinic-owner approvals. Keep the decisions blocked until the accountable owner, exact policy details where noted, approval date, and approval evidence are recorded.
+
+| ID | Selected direction | Details still requiring owner approval |
+|---|---|---|
+| A1-D01 | Search only clinic-approved identifiers; minimize candidate details; never merge automatically; preserve source records and auditable merge history. | Exact searchable identifiers, review/merge roles, whether dual approval is required, and the named owner. |
+| A1-D02 | Allocate a unique visit number atomically at check-in; assign order numbers only when orders are created; restrict order changes to authorized staff. | Number format/scope, request-to-order rules, authorized actors, and the named owner. |
+| A1-D03 | Use explicit state transitions with actor, timestamp, and required reason; keep payment and laboratory states independent. | Exact states, transitions, handoffs, exception rules, and the named owner. |
+| A1-D04 | Keep payment and laboratory status separate; do not infer a collection gate. | Whether collection may precede payment; methods, receipts, partial payments, exceptions, cancellations, adjustments, refunds, reversals, and the named owner. |
+| A1-D05 | Record approved identity checks, collection/receipt actors and times, rejection reasons, escalation, and recollections as linked history. | Exact identity checks, handoff requirements, reasons/escalations, and the named owner. |
+| A1-D06 | Distinguish result entry, review, authorization, release, and amendment; prohibit self-authorization. | Approved roles/qualifications, review criteria, separation-of-duties exceptions, and the named owner. |
+| A1-D07 | Enable only approved clinical metadata with an identified source, approver, and effective dates. | Actual specimen/preparation/reference metadata, source/approver for each value, and the named owner. |
+| A1-D08 | Enable critical-result workflow only after test-specific thresholds, response deadlines, escalation, and acknowledgment requirements are approved. | Actual thresholds and response/escalation rules, and the named owner. |
+| A1-D09 | Verify the eligible recipient using clinic-approved identifiers; use approved secure channels and record delivery outcomes. | Eligible recipients, identity checks, channels, exceptions, and the named owner. |
+| A1-D10 | Collect minimum necessary data; enforce least privilege; use privacy-conscious audit/logging and access review; set retention only from approved local requirements. | Required fields, access-review cadence, retention/deletion rules, applicable obligations, and the named owner. |
+| A1-D11 | Measure expected volume and define measurable registration/worklist targets against agreed peak load. | Volumes, operating hours, exact numeric service targets, and the named owner. |
+| A1-D12 | Use a clinic-approved hosting model; propose RPO ≤1 hour and RTO ≤4 hours, with protected backups and regular restore drills. | Hosting/data-residency approval, backup cadence/protection, drill cadence, feasibility of targets, and the named owner. |
+| A1-D13 | Use documented source mapping and repeatable idempotent imports; preserve useful legacy IDs; reconcile with zero unexplained differences or signed-off exceptions; rehearse rollback before cutover. | Migration scope, reconciliation tolerances/approvers, cutover/rollback plan, legacy write-path retirement, and the named owner. |
+
 ## Release-blocking decisions
 
 | ID | Decision to confirm | Status | Approved value / approval evidence | Decision owner (role; individual) | Affected stories / gate |

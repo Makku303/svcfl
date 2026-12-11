@@ -102,6 +102,7 @@ app/Modules/<Module>/
   Events/
   Http/Controllers/
   Http/Requests/
+  Http/Resources/
   Jobs/
   Models/
   Policies/
@@ -111,7 +112,7 @@ app/Modules/<Module>/
 Keep the route entry points in Laravel's `routes/` directory (the backend serves a versioned JSON API under `/api/v1`), and migrations, factories, and seeders in their standard Laravel `database/` directories. The user interface is the separate React/Vite SPA in `frontend/`, which renders state returned by the API and never authorizes or performs transitions; `resources/views` is not the module UI home unless a server-rendered page is explicitly justified (see [A2-T1-MODULE-BOUNDARIES-AND-CONVENTIONS.md](./A2-T1-MODULE-BOUNDARIES-AND-CONVENTIONS.md), section 3). A migration is owned by the module whose table it creates or changes, even when it adds a foreign key to another module's table. Keep tests in `tests/Feature/Modules/<Module>/` or `tests/Unit/Modules/<Module>/` according to whether they exercise the Laravel application or isolated logic.
 
 - Use singular StudlyCase Eloquent model names (`Patient`), plural snake_case table names (`patients`), and Laravel's timestamped, descriptive snake_case migration names (`..._create_patients_table.php`, `..._add_status_to_patients_table.php`).
-- Name policies `<Model>Policy`, controllers `<Subject>Controller`, form requests `<Action><Subject>Request`, application services `<Verb><Subject>Service`, jobs `<Verb><Subject>Job`, and domain events as past-tense facts. Spell out names; avoid unexplained abbreviations.
+- Name policies `<Model>Policy`, controllers `<Subject>Controller`, form requests `<Action><Subject>Request`, API resources `<Model>Resource`, application services `<Verb><Subject>Service`, jobs `<Verb><Subject>Job`, and domain events as past-tense facts. Spell out names; avoid unexplained abbreviations.
 - Controllers handle HTTP concerns and call application services. Form requests validate input; each module's policies make server-side authorization decisions using shared identity/access capabilities. Application services own use-case transitions, cross-record coordination, and the transaction for a multi-module operation. Models represent persisted entities and their relationships; views render state and never authorize or perform transitions.
 - A module may reference another module's records by stable identifiers and agreed contracts, but only the owning module may mutate its records. Cross-module writes go through the owning module's application interface. When one operation spans modules, its initiating use-case service coordinates the transaction; agree on contract or state changes with every affected module before implementation.
 - Keep synchronous calls as the default. Add jobs or events only for a concrete asynchronous or decoupling need; make retried jobs safe and observable. Derive queue/worklist displays from their owning workflow state rather than maintaining competing status copies.

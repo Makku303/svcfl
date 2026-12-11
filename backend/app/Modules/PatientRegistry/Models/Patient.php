@@ -10,4 +10,9 @@ class Patient extends Model
 {
     /** @use HasFactory<PatientFactory> */
     use HasFactory;
+
+    protected static function newFactory(): PatientFactory
+    {
+        return PatientFactory::new();
+    }
 }

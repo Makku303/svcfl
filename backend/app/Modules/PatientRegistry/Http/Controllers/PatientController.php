@@ -1,6 +1,6 @@
 <?php
 
-namespace App\Http\Controllers\Modules\PatientRegistry\Http\Controllers\Api\V1;
+namespace App\Modules\PatientRegistry\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;

@@ -1,10 +1,9 @@
 <?php
 
-namespace App\Policies;
+namespace App\Modules\PatientRegistry\Policies;
 
-use App\Models\Patient;
 use App\Models\User;
-use Illuminate\Auth\Access\Response;
+use App\Modules\PatientRegistry\Models\Patient;
 
 class PatientPolicy
 {

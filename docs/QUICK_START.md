@@ -11,59 +11,43 @@ This guide covers setup for the new application and a practical multi-agent work
 - A database supported by Laravel, selected for the new application
 - Git
 
-Open the repository root in VS Code. Create the new Laravel application in its agreed, empty application directory; do not scaffold into or reuse `svcl_backup_20261106`. For example, from the repository root:
+Open the repository root in VS Code. The application already exists: `backend/` is the Laravel 11 API and `frontend/` is the React/Vite SPA. Do not scaffold a new application, and do not run or modify `svcl_backup_20261106` (legacy reference only). For the full setup, required checks, CI, and secrets handling, see [A2-T2-DELIVERY-AND-ENVIRONMENT-CHECKS.md](./A2-T2-DELIVERY-AND-ENVIRONMENT-CHECKS.md). In brief, from the repository root:
 
 ```powershell
-composer create-project laravel/laravel new-lis-app "^11.0"
-Set-Location .\new-lis-app
-```
-
-If the team chooses a different application directory, replace `new-lis-app` consistently below. Scaffold the application once; on subsequent setup, work in that directory and install dependencies with:
-
-```powershell
+Set-Location .\backend
 composer install
-npm ci
-```
-
-The Laravel scaffold creates the environment template. Create a local environment file only if it does not already exist. Do not overwrite an existing `.env`:
-
-```powershell
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-```
-
-Configure `.env` for the chosen local database and other environment-specific settings. Create the database if needed. Keep credentials and other secrets in `.env`, never in tracked files.
-
-For a new local environment with an empty `APP_KEY`, generate the application key. Apply migrations after the new application's migrations are ready:
-
-```powershell
 php artisan key:generate
+php artisan jwt:secret
 php artisan migrate
 ```
+
+Create a local environment file only if it does not already exist; do not overwrite an existing `.env`. Configure `.env` for the chosen local database and other environment-specific settings. Keep credentials and other secrets in `.env`, never in tracked files.
 
 If migration fails, keep the full error, check the selected database and migration state, and resolve it before proceeding; do not use a destructive reset on a database with data you need.
 
 ### Run the app
 
-From the new application's directory, in one terminal start Laravel:
+From `backend/`, in one terminal start Laravel:
 
 ```powershell
 php artisan serve
 ```
 
-In another terminal, from that same directory, start Vite:
+In another terminal, from `frontend/` (after `npm ci` and copying `.env.example` to `.env.local`), start Vite:
 
 ```powershell
 npm run dev
 ```
 
-Open the URL printed by `php artisan serve`. To run the new application's automated tests or create a production asset build, run:
+Open the URL printed by Vite. To run the automated tests or create a production asset build, run:
 
 ```powershell
-php artisan test
-npm run build
+Set-Location .\backend; php artisan test --no-coverage
+Set-Location ..\frontend; npm run build
 ```
 
-Run the checks relevant to your change before handing it off. Backend-only changes usually need Laravel tests; frontend asset changes should also be checked with the Vite build.
+Run the checks relevant to your change before handing it off; see the A2-T2 document above for the exact commands CI runs.
 
 ## 2. Start a task with multiple agents
 

@@ -1,0 +1,14 @@
+# Repository-level guards for secrets, environment files, and local databases.
+# Per-app .gitignore files (backend/, frontend/) cover the remaining noise.
+
+# Backend environment files (secrets live only in the gitignored .env)
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Frontend environment files (real values live in gitignored .env.local)
+frontend/.env.local
+frontend/.env.*.local
+
+# Local SQLite databases
+backend/database/*.sqlite*

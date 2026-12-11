@@ -8,11 +8,10 @@ on:
   pull_request:
 
 jobs:
-  delivery-checks:
+  backend:
     runs-on: ubuntu-latest
     env:
       APP_ENV: testing
-      APP_KEY: base64:abcd1234abcd1234abcd1234abcd1234abcd1234=
       DB_CONNECTION: sqlite
       DB_DATABASE: database/database.sqlite
       CACHE_STORE: array
@@ -24,32 +23,62 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup PHP
+      - name: Setup PHP 8.2
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
           extensions: mbstring, bcmath, sqlite3, pdo_sqlite, dom, fileinfo, zip
           coverage: none
 
-      - name: Install Composer dependencies
-        working-directory: svcl_backup_20261106
+      - name: Install Composer dependencies (backend)
+        working-directory: backend
         run: composer install --no-interaction --prefer-dist --no-progress
 
-      - name: Prepare environment
-        working-directory: svcl_backup_20261106
+      - name: Prepare environment (backend)
+        working-directory: backend
         run: |
           cp .env.example .env
           touch database/database.sqlite
+          # Throwaway CI-only APP_KEY/JWT_SECRET are generated here by
+          # key:generate / jwt:secret. No real secrets are stored in this
+          # workflow or in source control.
           php artisan key:generate --force
+          php artisan jwt:secret --force
 
-      - name: Run migrations
-        working-directory: svcl_backup_20261106
+      - name: Run migrations (backend)
+        working-directory: backend
         run: php artisan migrate --force
 
-      - name: Run formatting validation
-        working-directory: svcl_backup_20261106
+      - name: Run formatting validation (Pint)
+        working-directory: backend
         run: vendor/bin/pint --test
 
-      - name: Run Laravel tests
-        working-directory: svcl_backup_20261106
+      - name: Run Laravel tests (backend)
+        working-directory: backend
         run: php artisan test --no-coverage
+
+  frontend:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install npm dependencies (frontend)
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run frontend lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build

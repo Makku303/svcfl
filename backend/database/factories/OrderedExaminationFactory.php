@@ -3,6 +3,7 @@
 namespace Database\Factories;
 
 use App\Modules\Catalog\Models\Examination;
+use App\Modules\Orders\Enums\OrderedExaminationStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Models\OrderedExamination;
 use App\Modules\Orders\Models\OrderItem;
@@ -25,7 +26,9 @@ class OrderedExaminationFactory extends Factory
             'package_item_id' => null,
             'description_snapshot' => fake()->sentence(),
             'specimen_type_snapshot' => fake()->randomElement(['blood', 'urine', 'serum']),
-            'status' => 'pending',
+            'status' => OrderedExaminationStatus::Pending,
+            'cancelled_at' => null,
+            'cancellation_reason' => null,
         ];
     }
 }

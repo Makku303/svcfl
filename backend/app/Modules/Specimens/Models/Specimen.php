@@ -4,6 +4,7 @@ namespace App\Modules\Specimens\Models;
 
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\Orders\Models\OrderedExamination;
+use App\Modules\Specimens\Enums\SpecimenStatus;
 use Database\Factories\SpecimenFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -19,8 +20,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * the barcode is opaque and encodes no demographics (A1-D05).
  * replaces_specimen_id links a recollection to the rejected or
  * replaced specimen (A1-D05). rejection_reason is a free nullable
- * string — the approved reason list is gated (A1-D05). status is
- * provisional pending B2-T2 (A1-D03).
+ * string — the approved reason list is gated (A1-D05). status is a
+ * SpecimenStatus enum (B2-T2, A1-D03); transitions are enforced by
+ * ManageSpecimenWorkflowService, never by direct status edits.
  */
 class Specimen extends Model
 {
@@ -37,6 +39,8 @@ class Specimen extends Model
         'collected_at',
         'received_by',
         'received_at',
+        'rejected_at',
+        'recollection_required_at',
         'replaces_specimen_id',
         'rejection_reason',
     ];
@@ -51,6 +55,9 @@ class Specimen extends Model
         return [
             'collected_at' => 'datetime',
             'received_at' => 'datetime',
+            'status' => SpecimenStatus::class,
+            'rejected_at' => 'datetime',
+            'recollection_required_at' => 'datetime',
         ];
     }
 

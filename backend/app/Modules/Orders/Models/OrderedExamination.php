@@ -5,6 +5,7 @@ namespace App\Modules\Orders\Models;
 use App\Modules\Catalog\Models\Examination;
 use App\Modules\Catalog\Models\Package;
 use App\Modules\Catalog\Models\PackageItem;
+use App\Modules\Orders\Enums\OrderedExaminationStatus;
 use App\Modules\Results\Models\Result;
 use App\Modules\Specimens\Models\Specimen;
 use Database\Factories\OrderedExaminationFactory;
@@ -21,8 +22,9 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * creates one per component. package_id/package_item_id record
  * provenance when generated from a package. unique(order_item_id,
  * examination_id) prevents accidental duplicate work items per line.
- * Specimens and the (single) result attach here. status is
- * provisional; the final state machine is B2-T2 (A1-D03).
+ * Specimens and the (single) result attach here. status is an
+ * OrderedExaminationStatus enum (B2-T2, A1-D03); transitions are enforced
+ * by the workflow services, never by direct status edits.
  */
 class OrderedExamination extends Model
 {
@@ -38,11 +40,21 @@ class OrderedExamination extends Model
         'description_snapshot',
         'specimen_type_snapshot',
         'status',
+        'cancelled_at',
+        'cancellation_reason',
     ];
 
     protected static function newFactory(): OrderedExaminationFactory
     {
         return OrderedExaminationFactory::new();
+    }
+
+    protected function casts(): array
+    {
+        return [
+            'status' => OrderedExaminationStatus::class,
+            'cancelled_at' => 'datetime',
+        ];
     }
 
     public function order(): BelongsTo

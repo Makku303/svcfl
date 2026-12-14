@@ -4,6 +4,7 @@ namespace App\Modules\Results\Models;
 
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\Orders\Models\OrderedExamination;
+use App\Modules\Results\Enums\ResultStatus;
 use Database\Factories\ResultFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -17,8 +18,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * ordered test" (ARCHITECTURE section 6); corrections to released
  * results are amendments in result_revisions, never a second row.
  * value is text (no one-column-per-analyte table). flag carries no
- * invented thresholds (A1-D07/D08 gated). status is provisional
- * pending B2-T2 (A1-D03); entry_source is a free string
+ * invented thresholds (A1-D07/D08 gated). status is a ResultStatus
+ * enum (B2-T2, A1-D03); transitions are enforced by
+ * ManageResultWorkflowService. entry_source is a free string
  * (manual/instrument). Self-authorization prohibition (A1-D06) is a
  * B2-T2/E* service+policy rule, not a schema constraint.
  */
@@ -39,7 +41,9 @@ class Result extends Model
         'entered_at',
         'authorized_by',
         'authorized_at',
+        'reviewed_at',
         'released_at',
+        'amended_at',
     ];
 
     protected static function newFactory(): ResultFactory
@@ -52,7 +56,10 @@ class Result extends Model
         return [
             'entered_at' => 'datetime',
             'authorized_at' => 'datetime',
+            'status' => ResultStatus::class,
+            'reviewed_at' => 'datetime',
             'released_at' => 'datetime',
+            'amended_at' => 'datetime',
         ];
     }
 

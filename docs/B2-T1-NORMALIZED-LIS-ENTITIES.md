@@ -53,6 +53,8 @@ Models live under `backend/app/Modules/<Module>/Models/` with explicit foreign k
 
 Status columns are plain strings holding the [ARCHITECTURE.md](./ARCHITECTURE.md) section 7 baseline values (for example specimen `awaiting_collection`, result `draft`). They are **schema placeholders only**: B2-T2 owns the approved state machines, allowed transitions, and transaction-backed services, and A1-D03 requires invalid transitions to return explicit conflicts. No transition logic, policies, controllers, or routes were built in B2-T1.
 
+> **Update (B2-T2):** the state machines, enums, transition services, and timestamp/reason columns are now implemented — see [B2-T2-WORKFLOW-STATES.md](./B2-T2-WORKFLOW-STATES.md). The status strings above remain the persisted values; the enums are the enforced contract.
+
 ## 4. Deliberately deferred
 
 | Concern | Owning package |

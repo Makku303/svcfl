@@ -3,6 +3,7 @@
 namespace Database\Factories;
 
 use App\Modules\Orders\Models\OrderedExamination;
+use App\Modules\Specimens\Enums\SpecimenStatus;
 use App\Modules\Specimens\Models\Specimen;
 use Illuminate\Database\Eloquent\Factories\Factory;
 
@@ -24,11 +25,13 @@ class SpecimenFactory extends Factory
             'accession_number' => sprintf('ACC-%s-%04d', now()->format('Ymd'), self::$sequence),
             'barcode_identifier' => sprintf('BC-%s-%04d', now()->format('Ymd'), self::$sequence),
             'specimen_type' => fake()->randomElement(['blood', 'urine', 'serum']),
-            'status' => 'awaiting_collection',
+            'status' => SpecimenStatus::AwaitingCollection,
             'collected_by' => null,
             'collected_at' => null,
             'received_by' => null,
             'received_at' => null,
+            'rejected_at' => null,
+            'recollection_required_at' => null,
             'replaces_specimen_id' => null,
             'rejection_reason' => null,
         ];

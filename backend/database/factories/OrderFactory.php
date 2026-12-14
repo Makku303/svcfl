@@ -3,6 +3,7 @@
 namespace Database\Factories;
 
 use App\Modules\IdentityAccess\Models\User;
+use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Visits\Models\Visit;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -25,7 +26,9 @@ class OrderFactory extends Factory
             'order_number' => sprintf('ORD-%s-%04d', now()->format('Ymd'), self::$sequence),
             'ordered_by' => User::factory(),
             'source' => 'walk_in',
-            'status' => 'placed',
+            'status' => OrderStatus::Placed,
+            'cancelled_at' => null,
+            'cancellation_reason' => null,
         ];
     }
 }

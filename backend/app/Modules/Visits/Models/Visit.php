@@ -5,6 +5,7 @@ namespace App\Modules\Visits\Models;
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\Orders\Models\Order;
 use App\Modules\PatientRegistry\Models\Patient;
+use App\Modules\Visits\Enums\VisitStatus;
 use Database\Factories\VisitFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -15,8 +16,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * Visits (B2-T1): one walk-in encounter.
  *
  * visit_number is unique (A1-D02 YYYYMMDD-####; generation is C1).
- * status is a plain string with provisional baseline values
- * (checked_in, ...); the final state machine is B2-T2 (A1-D03).
+ * status is a VisitStatus enum (B2-T2, A1-D03); transitions are enforced
+ * by ManageVisitWorkflowService, never by direct status edits.
  */
 class Visit extends Model
 {
@@ -29,6 +30,9 @@ class Visit extends Model
         'checked_in_at',
         'registered_by',
         'status',
+        'completed_at',
+        'cancelled_at',
+        'cancellation_reason',
     ];
 
     protected static function newFactory(): VisitFactory
@@ -40,6 +44,9 @@ class Visit extends Model
     {
         return [
             'checked_in_at' => 'datetime',
+            'status' => VisitStatus::class,
+            'completed_at' => 'datetime',
+            'cancelled_at' => 'datetime',
         ];
     }
 

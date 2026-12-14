@@ -3,6 +3,7 @@
 namespace Database\Factories;
 
 use App\Modules\IdentityAccess\Models\User;
+use App\Modules\Orders\Enums\PaymentStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Models\Payment;
 use Illuminate\Database\Eloquent\Factories\Factory;
@@ -28,7 +29,9 @@ class PaymentFactory extends Factory
             'receipt_number' => sprintf('RCPT-%s-%04d', now()->format('Ymd'), self::$sequence),
             'received_by' => User::factory(),
             'received_at' => now(),
-            'status' => 'posted',
+            'status' => PaymentStatus::Posted,
+            'reversed_at' => null,
+            'reversal_reason' => null,
             'reverses_payment_id' => null,
         ];
     }

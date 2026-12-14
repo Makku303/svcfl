@@ -3,6 +3,7 @@
 namespace App\Modules\Orders\Models;
 
 use App\Modules\IdentityAccess\Models\User;
+use App\Modules\Orders\Enums\PaymentStatus;
 use Database\Factories\PaymentFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -15,8 +16,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  *
  * receipt_number is unique when set (system-generated per transaction;
  * generation is C4). method is a free string (cash/card at launch).
- * Payment status is independent of laboratory status (A1-D04) and
- * provisional pending B2-T2. Reversals/refunds are new transactions
+ * Payment status is independent of laboratory status (A1-D04) and is a
+ * PaymentStatus enum (B2-T2); reversals are enforced by
+ * ManagePaymentWorkflowService. Reversals/refunds are new transactions
  * linked via reverses_payment_id, never edits or deletions.
  */
 class Payment extends Model
@@ -33,6 +35,8 @@ class Payment extends Model
         'received_by',
         'received_at',
         'status',
+        'reversed_at',
+        'reversal_reason',
         'reverses_payment_id',
     ];
 
@@ -46,6 +50,8 @@ class Payment extends Model
         return [
             'amount' => 'decimal:2',
             'received_at' => 'datetime',
+            'status' => PaymentStatus::class,
+            'reversed_at' => 'datetime',
         ];
     }
 

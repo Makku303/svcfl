@@ -3,6 +3,7 @@
 namespace App\Modules\Orders\Models;
 
 use App\Modules\IdentityAccess\Models\User;
+use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Visits\Models\Visit;
 use Database\Factories\OrderFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -15,7 +16,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  *
  * order_number is unique and assigned only when an order is created
  * (A1-D02; generation is C3). source is a free string (e.g. walk_in).
- * status is provisional; the final state machine is B2-T2 (A1-D03).
+ * status is an OrderStatus enum (B2-T2, A1-D03); transitions are enforced
+ * by ManageOrderWorkflowService, never by direct status edits.
  */
 class Order extends Model
 {
@@ -28,11 +30,21 @@ class Order extends Model
         'ordered_by',
         'source',
         'status',
+        'cancelled_at',
+        'cancellation_reason',
     ];
 
     protected static function newFactory(): OrderFactory
     {
         return OrderFactory::new();
+    }
+
+    protected function casts(): array
+    {
+        return [
+            'status' => OrderStatus::class,
+            'cancelled_at' => 'datetime',
+        ];
     }
 
     public function visit(): BelongsTo

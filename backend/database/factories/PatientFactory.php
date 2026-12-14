@@ -26,7 +26,13 @@ class PatientFactory extends Factory
     public function definition(): array
     {
         return [
-            //
+            'first_name' => fake()->firstName(),
+            'last_name' => fake()->lastName(),
+            'date_of_birth' => fake()->dateTimeBetween('-70 years', '-1 year')->format('Y-m-d'),
+            'sex' => fake()->randomElement(['female', 'male']),
+            'contact_phone' => fake()->phoneNumber(),
+            'email' => fake()->safeEmail(),
+            'address' => fake()->address(),
         ];
     }
 }

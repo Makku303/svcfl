@@ -2,7 +2,7 @@
 
 namespace App\Modules\PatientRegistry\Policies;
 
-use App\Models\User;
+use App\Modules\IdentityAccess\Models\User;
 use App\Modules\PatientRegistry\Models\Patient;
 
 class PatientPolicy

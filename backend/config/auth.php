@@ -41,9 +41,8 @@ return [
             'provider' => 'users',
         ],
         'api' => [
-            'driver' => env('AUTH_API_DRIVER', 'jwt'),
+            'driver' => env('AUTH_API_DRIVER', 'sanctum'),
             'provider' => 'users',
-            'hash' => false,
         ],
     ],
 
@@ -67,7 +66,7 @@ return [
     'providers' => [
         'users' => [
             'driver' => 'eloquent',
-            'model' => env('AUTH_MODEL', App\Models\User::class),
+            'model' => env('AUTH_MODEL', App\Modules\IdentityAccess\Models\User::class),
         ],
 
         // 'users' => [

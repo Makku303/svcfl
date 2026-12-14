@@ -2,6 +2,9 @@
 
 namespace App\Providers;
 
+use App\Modules\IdentityAccess\Models\User;
+use App\Modules\IdentityAccess\Policies\UserPolicy;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -19,6 +22,6 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        Gate::policy(User::class, UserPolicy::class);
     }
 }

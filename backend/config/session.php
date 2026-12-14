@@ -32,7 +32,9 @@ return [
     |
     */
 
-    'lifetime' => env('SESSION_LIFETIME', 120),
+    // B1-T2 (user decision 2026-12-14): 30-minute idle lifetime for
+    // staff sessions on shared clinic workstations.
+    'lifetime' => env('SESSION_LIFETIME', 30),
 
     'expire_on_close' => env('SESSION_EXPIRE_ON_CLOSE', false),
 

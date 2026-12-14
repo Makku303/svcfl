@@ -2,14 +2,23 @@
 
 namespace Tests\Feature\Modules\IdentityAccess;
 
+use App\Modules\IdentityAccess\Enums\AccountStatus;
+use App\Modules\IdentityAccess\Models\Role;
 use App\Modules\IdentityAccess\Models\User;
+use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use PHPOpenSourceSaver\JWTAuth\Contracts\JWTSubject;
 use Tests\TestCase;
 
 class SanctumAuthConfigurationTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed(RolePermissionSeeder::class);
+    }
 
     public function test_api_guard_uses_sanctum_driver(): void
     {
@@ -21,28 +30,32 @@ class SanctumAuthConfigurationTest extends TestCase
         $this->assertSame(User::class, config('auth.providers.users.model'));
     }
 
-    public function test_user_does_not_implement_jwt_subject(): void
+    public function test_session_lifetime_is_thirty_minutes(): void
     {
-        $this->assertFalse(
-            is_subclass_of(User::class, JWTSubject::class),
-            'User must not implement JWTSubject after the Sanctum switch.',
-        );
+        $this->assertSame(30, (int) config('session.lifetime'));
     }
 
-    public function test_user_can_issue_sanctum_token_and_authenticate(): void
+    public function test_sanctum_token_expiration_is_thirty_minutes(): void
     {
-        $user = User::factory()->create();
+        $this->assertSame(30, (int) config('sanctum.expiration'));
+    }
 
-        $token = $user->createToken('test')->plainTextToken;
+    public function test_authenticated_session_can_access_user_endpoint(): void
+    {
+        $role = Role::query()->where('name', 'cashier')->firstOrFail();
+        $user = User::factory()->create([
+            'role_id' => $role->id,
+            'account_status' => AccountStatus::Active,
+        ]);
 
-        $this->assertNotEmpty($token);
-
-        $response = $this->withHeader('Authorization', 'Bearer '.$token)
+        $response = $this->actingAs($user, 'web')
             ->getJson('/api/v1/user');
 
         $response->assertOk()
-            ->assertJsonPath('id', $user->id)
-            ->assertJsonPath('email', $user->email);
+            ->assertJsonPath('user.id', $user->id)
+            ->assertJsonPath('user.email', $user->email)
+            ->assertJsonPath('user.role', 'cashier')
+            ->assertJsonMissingPath('user.password');
     }
 
     public function test_unauthenticated_request_to_user_endpoint_is_denied(): void

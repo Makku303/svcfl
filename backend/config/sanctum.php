@@ -50,7 +50,10 @@ return [
     |
     */
 
-    'expiration' => null,
+    // B1-T2 (user decision 2026-12-14): 30-minute lifetime. In stateful
+    // mode the session lifetime (SESSION_LIFETIME) governs; this value
+    // is defense in depth so any personal access token also expires.
+    'expiration' => env('SANCTUM_TOKEN_EXPIRATION', 30),
 
     /*
     |--------------------------------------------------------------------------

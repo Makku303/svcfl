@@ -1,12 +1,34 @@
 <?php
 
-use Illuminate\Http\Request;
+use App\Modules\IdentityAccess\Http\Controllers\AuthController;
+use App\Modules\IdentityAccess\Http\Controllers\StaffAccountController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
-    Route::get('/user', function (Request $request) {
-        return $request->user();
-    })->middleware('auth:sanctum');
-
     Route::get('/health', fn () => response()->json(['status' => 'ok']));
+
+    // Authentication (Sanctum stateful / session transport, B1-T2).
+    Route::post('/login', [AuthController::class, 'login'])
+        ->middleware('throttle:login');
+    Route::post('/forgot-password', [AuthController::class, 'forgotPassword'])
+        ->middleware('throttle:password-reset');
+    Route::post('/reset-password', [AuthController::class, 'resetPassword'])
+        ->middleware('throttle:password-reset');
+
+    Route::middleware(['auth:sanctum', 'active_account'])->group(function () {
+        Route::post('/logout', [AuthController::class, 'logout']);
+        Route::get('/user', [AuthController::class, 'user']);
+
+        // Staff-account administration. Authorization is enforced
+        // server-side by UserPolicy via ManageStaffAccountService.
+        Route::get('/staff-accounts', [StaffAccountController::class, 'index']);
+        Route::post('/staff-accounts', [StaffAccountController::class, 'store']);
+        Route::get('/staff-accounts/{user}', [StaffAccountController::class, 'show']);
+        Route::post('/staff-accounts/{user}/activate', [StaffAccountController::class, 'activate']);
+        Route::post('/staff-accounts/{user}/deactivate', [StaffAccountController::class, 'deactivate']);
+        Route::post('/staff-accounts/{user}/suspend', [StaffAccountController::class, 'suspend']);
+        Route::post('/staff-accounts/{user}/reactivate', [StaffAccountController::class, 'reactivate']);
+        Route::put('/staff-accounts/{user}/role', [StaffAccountController::class, 'changeRole']);
+        Route::post('/staff-accounts/{user}/password-recovery', [StaffAccountController::class, 'initiatePasswordRecovery']);
+    });
 });

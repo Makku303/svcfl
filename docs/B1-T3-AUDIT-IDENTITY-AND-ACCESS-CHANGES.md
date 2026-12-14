@@ -1,0 +1,98 @@
+# B1-T3 — Audit Identity and Access Changes
+
+## Status and use
+
+This document is the canonical record for work package **B1-T3: Audit identity and access changes** (see [DEVELOPMENT_PLAN.md](./DEVELOPMENT_PLAN.md), section 5, Epic B, and section 4, stories B1/B3). It records the append-only audit persistence built on the B1-T1 lifecycle service/domain events ([B1-T1-STAFF-ROLES-AND-ACCOUNT-LIFECYCLE.md](./B1-T1-STAFF-ROLES-AND-ACCOUNT-LIFECYCLE.md) §5) and the B1-T2 HTTP surface ([B1-T2-AUTHENTICATION-AND-AUTHORIZATION.md](./B1-T2-AUTHENTICATION-AND-AUTHORIZATION.md)).
+
+Accountable roles for this package: **Security / authorization agent** (audit semantics, listener, read authorization) and **Data-model agent** (schema, constraints, model). The orchestrator followed both role boundaries directly; no separate subagent delegation occurred (the schema, listener, and service transactions are tightly coupled, and the plan assigns ownership, not separate people).
+
+Scope boundary: this package audits **identity/access changes only**. The general audit-event infrastructure for patient/order/result/payment/delivery changes is **B3-T1**; this table is designed so B3-T1 can generalize it (polymorphic `entity_type`/`entity_id`, `action` vocabulary, `details` payload). No frontend audit UI is included (later frontend story); the read endpoint is API-only.
+
+## 1. Audit store
+
+Migration `2026_12_14_000001_create_audit_events_table` (owned by IdentityAccess per A2-T1 §3) creates `audit_events`:
+
+| Column | Purpose |
+|---|---|
+| `id` | Stable internal identifier. |
+| `actor_id` | Staff account that performed the change (nullable FK to `users`, `restrictOnDelete`). |
+| `action` | `AuditAction` enum value (see §2). |
+| `entity_type` / `entity_id` | Polymorphic reference to the audited record (`User` for this package). |
+| `subject_id` | The staff account the change applies to (nullable FK to `users`, `restrictOnDelete`). |
+| `details` | JSON payload with non-sensitive before/after state (see §3). |
+| `ip_address` | Request IP when available (nullable, max 45 chars for IPv6). |
+| `created_at` | Event time (`useCurrent()`); there is deliberately **no `updated_at`**. |
+
+Indexes: `(entity_type, entity_id)`, `(actor_id, created_at)`, `(subject_id, created_at)`, `(created_at)` — covering the auditor lookups in §4.
+
+`restrictOnDelete` on both user FKs means audit history cannot be silently cascaded away when a staff record is removed; combined with the model guard (§5), ordinary application roles cannot alter history through the application.
+
+## 2. Audited actions
+
+`App\Modules\IdentityAccess\Enums\AuditAction` is the persisted vocabulary. One case per `ManageStaffAccountService` domain event, plus the self-service password reset:
+
+| Action | Source event | Actor | Subject | Details |
+|---|---|---|---|---|
+| `staff_account.created` | `StaffAccountCreated` | administrator | new account | `account_status`, `role` |
+| `staff_account.activated` | `StaffAccountActivated` | administrator | account | `account_status` |
+| `staff_account.deactivated` | `StaffAccountDeactivated` | administrator | account | `account_status`, `reason` |
+| `staff_account.suspended` | `StaffAccountSuspended` | administrator | account | `account_status`, `reason` |
+| `staff_account.reactivated` | `StaffAccountReactivated` | administrator | account | `account_status` |
+| `staff_account.role_changed` | `StaffRoleChanged` | administrator | account | `previous_role`, `new_role` |
+| `password_recovery.initiated` | `PasswordRecoveryInitiated` | administrator | account | — |
+| `password_reset.completed` | Laravel `PasswordReset` | account holder (self) | account holder | — |
+
+Failed or unauthorized operations dispatch no event and therefore produce no audit row (verified by test). Login/logout are **not** audited in this package: B1-T3 scope is account/permission *changes*; authentication-event auditing (success/failure) is a B3-T1/F3-T4 consideration and is recorded as an open item in §7 rather than silently included or excluded.
+
+## 3. Privacy-conscious payloads
+
+Details payloads contain only non-sensitive state: account status, role names, and the administrator-supplied `reason` for suspend/deactivate (already required input, max 1000 chars via `ReasonRequest`). The following are **never** written to `audit_events`: passwords (plain or hashed), password-reset tokens/links, remember tokens, Sanctum tokens, or session data. A dedicated test serializes every audit row produced by create + recovery-initiation + self-service reset and asserts none of the secret values or credential-shaped detail keys appear.
+
+The `reason` is administrator free text; administrators must not enter patient data or secrets into it. This is an operational instruction, recorded here because the application cannot reliably detect free-text content.
+
+## 4. Read endpoint
+
+`GET /api/v1/audit-events` (`AuditEventController@index`, inside the `auth:sanctum` + `active_account` group) returns paginated audit events (50/page, newest first) as `AuditEventResource` rows: `id`, `actor_id`, `action`, `entity_type`, `entity_id`, `subject_id`, `details`, `ip_address`, `created_at`.
+
+Authorization is server-side via the existing `view_audit_events` permission (B1-T1 matrix): only the **auditor** role holds it. The administrator role deliberately does **not** — account administration and audit review are separated (no implicit superuser, B1-T1 decision 3). Optional filters: `action` (validated against the `AuditAction` enum; invalid values return 422), `actor_id`, `subject_id`.
+
+There is no create/update/delete endpoint for audit events.
+
+## 5. Append-only enforcement and transactionality
+
+Two layers, both application-level:
+
+1. **Model guard** — `AuditEvent` throws `RuntimeException` on `updating` and `deleting`, and the table has no `updated_at`. No application code path can silently edit or remove history.
+2. **Transactional dispatch** — `ManageStaffAccountService` now wraps each mutation + event dispatch in `DB::transaction`, and `RecordIdentityAccessAuditEvent` runs synchronously as a subscriber (registered in `AppServiceProvider::boot()`). If the audit write fails, the account change rolls back: an unattributed change is never committed. A test forces an audit-write failure and asserts the target account remains active with zero audit rows.
+
+**Deployment requirement (not defaulted):** database-level enforcement should complement the model guard in production — grant the application DB role `INSERT`/`SELECT` only on `audit_events` (no `UPDATE`/`DELETE`). This is a deployment/operations control (F3), recorded here so it is not mistaken for already-implemented protection. Direct SQL by a privileged operator can still alter rows; that residual risk is inherent to a single-database deployment and is mitigated operationally (backups, access control), not by application code.
+
+## 6. Acceptance-criteria verification
+
+B1-T3 criteria (DEVELOPMENT_PLAN.md §5): *"Approved account and permission changes are attributable by actor, action, entity, and time; ordinary application roles cannot silently alter audit history; sensitive values are not unnecessarily logged."*
+
+| Criterion element | Evidence |
+|---|---|
+| Attributable by actor, action, entity, time | `IdentityAccessAuditTest`: creation, activate/suspend/reactivate/role-change/deactivate, recovery initiation, and self-service reset each assert `actor_id`, `action`, `entity_type`/`entity_id`, `subject_id`, and non-null `created_at`. HTTP role change also audited (`test_http_account_changes_are_audited`). |
+| Ordinary roles cannot silently alter history | `test_audit_events_cannot_be_updated_or_deleted` (model guard throws; row unchanged); no write endpoints exist; read endpoint denies non-auditor roles including administrator (`test_non_auditor_roles_cannot_read_audit_events`). DB-privilege hardening recorded as a deployment requirement (§5). |
+| Sensitive values not unnecessarily logged | `test_audit_payloads_never_contain_passwords_hashes_or_tokens` (plain passwords, hash, reset token, and credential-shaped keys absent from all rows). |
+| Failed changes leave no false audit trail | `test_failed_operations_produce_no_audit_event` (unauthorized deactivate → 0 rows, account unchanged). |
+| Audit failure cannot leave unattributed change | `test_audit_write_failure_rolls_back_the_account_change`. |
+| History survives deactivation | `test_audit_history_survives_subject_deactivation`; `restrictOnDelete` FKs (§1). |
+| Auditor read access works, others denied | `test_auditor_can_read_audit_events_and_filter_by_action` (incl. 422 on invalid action filter); `test_non_auditor_roles_cannot_read_audit_events` (403 cashier/administrator, 401 unauthenticated). |
+| Tests fail without the change | New tests assert the `audit_events` table, listener, transactional dispatch, and endpoint that did not exist before B1-T3 (baseline suite: 65 tests; after: 77). |
+
+Test evidence (run from `backend/`, 2026-12-14): `php artisan test --filter=IdentityAccessAuditTest` → **12 passed (64 assertions)**; full suite `php artisan test` → **77 passed (463 assertions)**. `php artisan route:list --path=api/v1` shows `GET api/v1/audit-events`. Migration verified via `migrate:fresh --seed` on SQLite (the local MySQL service was not running; tests use SQLite `:memory:` per `phpunit.xml`).
+
+## 7. Unresolved decisions and residual risks
+
+- **Authentication-event auditing** (login success/failure, logout): out of B1-T3 scope (account/permission *changes*). Whether B3-T1/F3-T4 should record authentication events — and how failed-login auditing interacts with account-enumeration protections — is an open decision for the privacy owner. Not implemented here.
+- **Audit retention period**: gated by A1-D10 (retention set only from verified local requirements before production). No retention/deletion job is implemented; rows are retained indefinitely until the privacy owner sets a period. Recorded, not defaulted.
+- **DB-level append-only privileges**: deployment requirement (§5), owned by operations/F3.
+- **Generalization to B3-T1**: patient/order/result/payment/delivery auditing reuses this store shape; B3-T1 owns that design. This package does not pre-empt B3-T1 decisions (e.g., before/after diff format for clinical records).
+- **`reason` free text**: administrators must not enter patient data/secrets (§3) — operational instruction.
+- **IP address**: recorded when a request context exists; service-layer calls without HTTP context store `null`. No geolocation or user-agent capture (data minimization).
+
+## Decision history
+
+- **2026-12-14:** B1-T3 established. Append-only `audit_events` (IdentityAccess-owned migration), `AuditAction` vocabulary, synchronous `RecordIdentityAccessAuditEvent` subscriber covering all seven B1-T1 domain events plus Laravel `PasswordReset`, transactional dispatch in `ManageStaffAccountService` (audit failure rolls back the change), model-level update/delete guard, and a read-only `GET /api/v1/audit-events` endpoint gated by `view_audit_events` (auditor role only). Authentication-event auditing and retention remain open (§7).

@@ -29,9 +29,11 @@ use Illuminate\Validation\ValidationException;
  * last-active-administrator lockout) throw ValidationException so B1-T2 can
  * surface them as explicit conflicts, never silent overwrites.
  *
- * Audit hook: each successful operation dispatches exactly one domain event
- * carrying actor + subject. B1-T3 persists audit events by listening to
- * these events; no audit table is written here.
+ * Audit (B1-T3): each successful operation dispatches exactly one domain
+ * event carrying actor + subject, and RecordIdentityAccessAuditEvent
+ * persists an append-only audit row for it. Dispatch happens inside the
+ * operation transaction, so a failed audit write rolls the account
+ * change back rather than leaving an unattributed change.
  */
 class ManageStaffAccountService
 {
@@ -54,17 +56,19 @@ class ManageStaffAccountService
 
         $role = Role::query()->where('name', $roleName->value)->firstOrFail();
 
-        $user = DB::transaction(function () use ($attributes, $role) {
-            return User::query()->create([
+        $user = DB::transaction(function () use ($actor, $attributes, $role) {
+            $created = User::query()->create([
                 'name' => $attributes['name'],
                 'email' => $attributes['email'],
                 'password' => Hash::make($attributes['password']),
                 'role_id' => $role->id,
                 'account_status' => AccountStatus::PendingActivation,
             ]);
-        });
 
-        StaffAccountCreated::dispatch($actor, $user);
+            StaffAccountCreated::dispatch($actor, $created);
+
+            return $created;
+        });
 
         return $user;
     }
@@ -79,13 +83,15 @@ class ManageStaffAccountService
             ]);
         }
 
-        $subject->forceFill([
-            'account_status' => AccountStatus::Active,
-            'activated_at' => now(),
-            'deactivated_at' => null,
-        ])->save();
+        DB::transaction(function () use ($actor, $subject) {
+            $subject->forceFill([
+                'account_status' => AccountStatus::Active,
+                'activated_at' => now(),
+                'deactivated_at' => null,
+            ])->save();
 
-        StaffAccountActivated::dispatch($actor, $subject);
+            StaffAccountActivated::dispatch($actor, $subject);
+        });
 
         return $subject;
     }
@@ -103,14 +109,16 @@ class ManageStaffAccountService
             ]);
         }
 
-        $subject->forceFill([
-            'account_status' => AccountStatus::Deactivated,
-            'deactivated_at' => now(),
-        ])->save();
+        DB::transaction(function () use ($actor, $subject, $reason) {
+            $subject->forceFill([
+                'account_status' => AccountStatus::Deactivated,
+                'deactivated_at' => now(),
+            ])->save();
 
-        $subject->tokens()->delete();
+            $subject->tokens()->delete();
 
-        StaffAccountDeactivated::dispatch($actor, $subject, $reason);
+            StaffAccountDeactivated::dispatch($actor, $subject, $reason);
+        });
 
         return $subject;
     }
@@ -128,13 +136,15 @@ class ManageStaffAccountService
             ]);
         }
 
-        $subject->forceFill([
-            'account_status' => AccountStatus::Suspended,
-        ])->save();
+        DB::transaction(function () use ($actor, $subject, $reason) {
+            $subject->forceFill([
+                'account_status' => AccountStatus::Suspended,
+            ])->save();
 
-        $subject->tokens()->delete();
+            $subject->tokens()->delete();
 
-        StaffAccountSuspended::dispatch($actor, $subject, $reason);
+            StaffAccountSuspended::dispatch($actor, $subject, $reason);
+        });
 
         return $subject;
     }
@@ -149,13 +159,15 @@ class ManageStaffAccountService
             ]);
         }
 
-        $subject->forceFill([
-            'account_status' => AccountStatus::Active,
-            'activated_at' => $subject->activated_at ?? now(),
-            'deactivated_at' => null,
-        ])->save();
+        DB::transaction(function () use ($actor, $subject) {
+            $subject->forceFill([
+                'account_status' => AccountStatus::Active,
+                'activated_at' => $subject->activated_at ?? now(),
+                'deactivated_at' => null,
+            ])->save();
 
-        StaffAccountReactivated::dispatch($actor, $subject);
+            StaffAccountReactivated::dispatch($actor, $subject);
+        });
 
         return $subject;
     }
@@ -176,10 +188,12 @@ class ManageStaffAccountService
             $this->guardNotLastActiveAdministrator($subject, 'demote');
         }
 
-        $subject->forceFill(['role_id' => $newRole->id])->save();
-        $subject->setRelation('role', $newRole);
+        DB::transaction(function () use ($actor, $subject, $newRole, $previousRole, $roleName) {
+            $subject->forceFill(['role_id' => $newRole->id])->save();
+            $subject->setRelation('role', $newRole);
 
-        StaffRoleChanged::dispatch($actor, $subject, $previousRole, $roleName);
+            StaffRoleChanged::dispatch($actor, $subject, $previousRole, $roleName);
+        });
 
         return $subject;
     }

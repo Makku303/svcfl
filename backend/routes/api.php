@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\IdentityAccess\Http\Controllers\AuditEventController;
 use App\Modules\IdentityAccess\Http\Controllers\AuthController;
 use App\Modules\IdentityAccess\Http\Controllers\StaffAccountController;
 use Illuminate\Support\Facades\Route;
@@ -30,5 +31,8 @@ Route::prefix('v1')->group(function () {
         Route::post('/staff-accounts/{user}/reactivate', [StaffAccountController::class, 'reactivate']);
         Route::put('/staff-accounts/{user}/role', [StaffAccountController::class, 'changeRole']);
         Route::post('/staff-accounts/{user}/password-recovery', [StaffAccountController::class, 'initiatePasswordRecovery']);
+
+        // Audit history (B1-T3): read-only, gated by view_audit_events.
+        Route::get('/audit-events', [AuditEventController::class, 'index']);
     });
 });

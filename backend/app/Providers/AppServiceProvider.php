@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Modules\IdentityAccess\Listeners\RecordIdentityAccessAuditEvent;
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\IdentityAccess\Policies\UserPolicy;
 use App\Modules\PatientRegistry\Models\Patient;
@@ -9,6 +10,7 @@ use App\Modules\PatientRegistry\Policies\PatientPolicy;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
@@ -30,6 +32,11 @@ class AppServiceProvider extends ServiceProvider
     {
         Gate::policy(User::class, UserPolicy::class);
         Gate::policy(Patient::class, PatientPolicy::class);
+
+        // B1-T3: persist append-only audit events for identity/access
+        // changes. Synchronous by design so audit writes share the
+        // service transaction (see RecordIdentityAccessAuditEvent).
+        Event::subscribe(RecordIdentityAccessAuditEvent::class);
 
         $this->configureRateLimiters();
         $this->configurePasswordResetUrl();

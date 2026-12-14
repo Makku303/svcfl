@@ -307,6 +307,76 @@ class IdentityAccessAuditTest extends TestCase
         $this->getJson('/api/v1/audit-events')->assertUnauthorized();
     }
 
+    public function test_mass_update_and_delete_cannot_alter_audit_history(): void
+    {
+        $actor = $this->makeUser(RoleName::Administrator);
+        $target = $this->makeUser(RoleName::Cashier);
+
+        $this->service->deactivate($actor, $target, 'left clinic');
+
+        // Mass operations bypass model events; the builder guard must
+        // still refuse them loudly instead of rewriting history.
+        try {
+            AuditEvent::query()->update(['action' => AuditAction::StaffAccountSuspended->value]);
+            $this->fail('Expected RuntimeException on mass audit update.');
+        } catch (RuntimeException) {
+            $this->assertTrue(true);
+        }
+
+        try {
+            AuditEvent::query()->delete();
+            $this->fail('Expected RuntimeException on mass audit delete.');
+        } catch (RuntimeException) {
+            $this->assertTrue(true);
+        }
+
+        $this->assertSame(AuditAction::StaffAccountDeactivated, AuditEvent::query()->firstOrFail()->action);
+        $this->assertSame(1, AuditEvent::query()->count());
+    }
+
+    public function test_http_account_changes_record_request_ip(): void
+    {
+        $admin = $this->makeUser(RoleName::Administrator);
+        $target = $this->makeUser(RoleName::Cashier);
+
+        $this->actingAs($admin, 'web')
+            ->withServerVariables(['REMOTE_ADDR' => '203.0.113.7'])
+            ->putJson("/api/v1/staff-accounts/{$target->id}/role", ['role' => 'bench_staff'])
+            ->assertOk();
+
+        $event = $this->auditFor($target, AuditAction::StaffRoleChanged);
+
+        $this->assertNotNull($event);
+        $this->assertSame('203.0.113.7', $event->ip_address);
+    }
+
+    public function test_password_reset_rolls_back_when_audit_write_fails(): void
+    {
+        Notification::fake();
+
+        $user = $this->makeUser(RoleName::Cashier);
+        $originalHash = $user->password;
+        $token = Password::broker()->createToken($user);
+
+        AuditEvent::creating(function (): never {
+            throw new RuntimeException('audit store unavailable');
+        });
+
+        // The HTTP kernel converts the listener exception into a 500
+        // response; the transaction must still have rolled back.
+        $this->postJson('/api/v1/reset-password', [
+            'token' => $token,
+            'email' => $user->email,
+            'password' => 'N3w!Str0ngPass',
+            'password_confirmation' => 'N3w!Str0ngPass',
+        ])->assertStatus(500);
+
+        // The reset is transactional with its audit row: the password is
+        // unchanged and no audit row exists.
+        $this->assertSame($originalHash, $user->fresh()->password);
+        $this->assertSame(0, AuditEvent::query()->count());
+    }
+
     public function test_http_account_changes_are_audited(): void
     {
         $admin = $this->makeUser(RoleName::Administrator);

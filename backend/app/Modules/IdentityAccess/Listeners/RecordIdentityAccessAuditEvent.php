@@ -13,7 +13,6 @@ use App\Modules\IdentityAccess\Events\StaffRoleChanged;
 use App\Modules\IdentityAccess\Models\AuditEvent;
 use App\Modules\IdentityAccess\Models\User;
 use Illuminate\Auth\Events\PasswordReset;
-use Illuminate\Http\Request;
 
 /**
  * Persists append-only audit events for identity/access changes (B1-T3).
@@ -32,10 +31,6 @@ use Illuminate\Http\Request;
  */
 class RecordIdentityAccessAuditEvent
 {
-    public function __construct(
-        protected ?Request $request = null,
-    ) {}
-
     public function handleStaffAccountCreated(StaffAccountCreated $event): void
     {
         $this->record($event->actor, $event->subject, AuditAction::StaffAccountCreated, [
@@ -112,8 +107,26 @@ class RecordIdentityAccessAuditEvent
             'entity_id' => $subject->id,
             'subject_id' => $subject->id,
             'details' => $details,
-            'ip_address' => $this->request?->ip(),
+            // Resolved at record time, not injected at construction: this
+            // subscriber is built once at boot, so an injected Request
+            // would be the boot-time (or a stale test) request and the
+            // recorded IP would be wrong or null. request() always
+            // reflects the current request; outside HTTP context
+            // (CLI/queue) it is the synthetic console request, whose IP
+            // is meaningless, so only record when a real HTTP request is
+            // being served. runningUnitTests() is excluded because
+            // PHPUnit also runs in console while serving test requests.
+            'ip_address' => $this->requestIp(),
         ]);
+    }
+
+    protected function requestIp(): ?string
+    {
+        if (app()->runningInConsole() && ! app()->runningUnitTests()) {
+            return null;
+        }
+
+        return request()->ip();
     }
 
     /**

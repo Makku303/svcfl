@@ -11,6 +11,7 @@ use App\Modules\IdentityAccess\Models\User;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Str;
@@ -95,7 +96,12 @@ class AuthController extends Controller
      */
     public function resetPassword(ResetPasswordRequest $request): JsonResponse
     {
-        $status = Password::broker()->reset(
+        // Transactional (B1-T3): the password change, token revocation,
+        // and the audit row written by the PasswordReset listener commit
+        // or roll back together, so a completed reset is never left
+        // unattributed. The broker deletes the reset token after the
+        // callback, inside this same transaction.
+        $status = DB::transaction(fn () => Password::broker()->reset(
             $request->validated(),
             function (User $user, string $password) {
                 $user->forceFill([
@@ -107,7 +113,7 @@ class AuthController extends Controller
 
                 event(new PasswordReset($user));
             }
-        );
+        ));
 
         if ($status !== Password::PASSWORD_RESET) {
             throw ValidationException::withMessages([

@@ -4,6 +4,7 @@ namespace App\Modules\IdentityAccess\Models;
 
 use App\Modules\IdentityAccess\Enums\AuditAction;
 use Database\Factories\AuditEventFactory;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -63,6 +64,28 @@ class AuditEvent extends Model
         static::deleting(function (): never {
             throw new RuntimeException('Audit events are append-only and cannot be deleted.');
         });
+    }
+
+    /**
+     * Mass updates bypass model events, so block them at the query
+     * builder boundary as well: AuditEvent::query()->update(...) and
+     * ->delete() must fail loudly instead of silently rewriting history.
+     * Reads and inserts are unaffected.
+     */
+    public function newEloquentBuilder($query): Builder
+    {
+        return new class($query) extends Builder
+        {
+            public function update(array $values): int
+            {
+                throw new RuntimeException('Audit events are append-only and cannot be updated.');
+            }
+
+            public function delete(): int
+            {
+                throw new RuntimeException('Audit events are append-only and cannot be deleted.');
+            }
+        };
     }
 
     public function actor(): BelongsTo

@@ -1,0 +1,790 @@
+<?php
+
+namespace App\Modules\Catalog\Services;
+
+use App\Modules\Catalog\Models\Examination;
+use App\Modules\Catalog\Models\ExaminationPriceRecord;
+use App\Modules\Catalog\Models\Package;
+use App\Modules\Catalog\Models\PackageItem;
+use App\Modules\Catalog\Models\PackagePriceRecord;
+use App\Modules\Catalog\Models\PackageVersion;
+use App\Modules\Catalog\Policies\ExaminationPolicy;
+use App\Modules\Catalog\Policies\PackagePolicy;
+use App\Modules\IdentityAccess\Enums\AuditAction;
+use App\Modules\IdentityAccess\Models\User;
+use App\Modules\IdentityAccess\Services\RecordAuditEventService;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/**
+ * Catalog administration (C2-T1): examinations, packages, price
+ * records, and package versions.
+ *
+ * Examinations and packages are distinct, separately priced catalog
+ * entries (ARCHITECTURE section 6): an examination is individually
+ * saleable; a package is a saleable bundle whose components resolve
+ * into examination work items at order time (C3). Prices are
+ * effective-dated records (examination_price_records /
+ * package_price_records); the unit_price columns are the
+ * current-price cache kept in sync here. Package composition is
+ * versioned (package_versions + package_items.package_version_id)
+ * with effective windows inside the package saleable window.
+ *
+ * Historical stability: this service never edits or deletes price
+ * records, versions, or order snapshots. Orders copy description,
+ * price, and component provenance at order time (C3), so catalog
+ * edits here affect future orders only. Deactivation (not deletion)
+ * is the retirement path: inactive or expired entries cannot be
+ * newly ordered (isOrderableAt) while historical orders remain
+ * readable.
+ *
+ * Clinical metadata gate (A1-D07, C2-T3): reference_range and
+ * critical_threshold are accepted as nullable generic metadata only
+ * and are never defaulted or seeded with clinical values here.
+ * Enabling approved values requires the C2-T3 approval record
+ * (source, named approver, effective dates).
+ *
+ * Authorization: manage_catalog via ExaminationPolicy/PackagePolicy
+ * (catalog_administrator only, B1-T1). Browsing requires
+ * manage_catalog or place_orders.
+ *
+ * Audit (B3-T1 pattern): every committed change emits an append-only
+ * audit event inside the same transaction, carrying codes, prices,
+ * and effective windows only — never patient data.
+ */
+class ManageCatalogService
+{
+    public function __construct(
+        protected ExaminationPolicy $examinationPolicy,
+        protected PackagePolicy $packagePolicy,
+        protected RecordAuditEventService $auditRecorder,
+    ) {}
+
+    /**
+     * List examinations for an authorized viewer (C2-T1).
+     *
+     * @return Collection<int, Examination>
+     */
+    public function listExaminations(User $actor): Collection
+    {
+        $this->authorizeExaminationViewAny($actor);
+
+        return Examination::query()
+            ->with('priceRecords')
+            ->orderBy('code')
+            ->get();
+    }
+
+    /**
+     * Load one examination for an authorized viewer (C2-T1).
+     */
+    public function findExamination(User $actor, Examination $examination): Examination
+    {
+        if (! $this->examinationPolicy->view($actor, $examination)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        return $examination->load('priceRecords');
+    }
+
+    /**
+     * Create an examination with its initial price record (C2-T1).
+     *
+     * The initial price is recorded effective from $effectiveFrom
+     * (default: now) and mirrored into the unit_price cache.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    public function createExamination(User $actor, array $attributes): Examination
+    {
+        if (! $this->examinationPolicy->create($actor)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        $this->guardExaminationCodeAvailable((string) $attributes['code']);
+        $this->guardPriceNotNegative($attributes['unit_price'] ?? null, 'unit_price');
+
+        $effectiveFrom = $this->parseDateTime($attributes['effective_from'] ?? null) ?? now();
+
+        return DB::transaction(function () use ($actor, $attributes, $effectiveFrom) {
+            $examination = Examination::query()->create([
+                'code' => trim((string) $attributes['code']),
+                'name' => trim((string) $attributes['name']),
+                'description' => $attributes['description'] ?? null,
+                'specimen_type' => $attributes['specimen_type'] ?? null,
+                'preparation_instructions' => $attributes['preparation_instructions'] ?? null,
+                'unit_price' => $attributes['unit_price'],
+                'unit' => $attributes['unit'] ?? null,
+                'reference_range' => $attributes['reference_range'] ?? null,
+                'critical_threshold' => $attributes['critical_threshold'] ?? null,
+                'is_active' => $attributes['is_active'] ?? true,
+            ]);
+
+            ExaminationPriceRecord::query()->create([
+                'examination_id' => $examination->id,
+                'unit_price' => $attributes['unit_price'],
+                'effective_from' => $effectiveFrom,
+                'effective_to' => null,
+                'recorded_by' => $actor->id,
+            ]);
+
+            $this->auditRecorder->record($actor, AuditAction::ExaminationCreated, $examination, [
+                'code' => $examination->code,
+                'unit_price' => (string) $examination->unit_price,
+                'effective_from' => $effectiveFrom->toISOString(),
+            ]);
+
+            return $examination->load('priceRecords');
+        });
+    }
+
+    /**
+     * Update examination definition fields (C2-T1).
+     *
+     * Price changes go through recordExaminationPrice so the
+     * effective-dated history stays append-only; a unit_price in
+     * $attributes is recorded as a new price record effective now.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    public function updateExamination(User $actor, Examination $examination, array $attributes): Examination
+    {
+        if (! $this->examinationPolicy->update($actor, $examination)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        if (isset($attributes['code'])) {
+            $this->guardExaminationCodeAvailable((string) $attributes['code'], $examination->id);
+        }
+
+        if (array_key_exists('unit_price', $attributes)) {
+            $this->guardPriceNotNegative($attributes['unit_price'], 'unit_price');
+        }
+
+        return DB::transaction(function () use ($actor, $examination, $attributes) {
+            $fields = [];
+
+            foreach (['code', 'name', 'description', 'specimen_type', 'preparation_instructions', 'unit', 'reference_range', 'critical_threshold', 'is_active'] as $field) {
+                if (array_key_exists($field, $attributes)) {
+                    $fields[$field] = is_string($attributes[$field]) ? trim($attributes[$field]) : $attributes[$field];
+                }
+            }
+
+            if ($fields !== []) {
+                $examination->forceFill($fields)->save();
+            }
+
+            if (array_key_exists('unit_price', $attributes)) {
+                $this->applyExaminationPrice($actor, $examination, $attributes['unit_price'], now());
+            }
+
+            $this->auditRecorder->record($actor, AuditAction::ExaminationUpdated, $examination, [
+                'code' => $examination->code,
+                'changed_fields' => array_keys($fields),
+            ]);
+
+            return $examination->refresh()->load('priceRecords');
+        });
+    }
+
+    /**
+     * Record a new effective-dated examination price (C2-T1).
+     *
+     * Append-only: prior records are never edited. When the new
+     * record is effective now (or in the past), the unit_price cache
+     * is refreshed to the price applicable now.
+     */
+    public function recordExaminationPrice(User $actor, Examination $examination, mixed $unitPrice, mixed $effectiveFrom = null, mixed $effectiveTo = null): ExaminationPriceRecord
+    {
+        if (! $this->examinationPolicy->update($actor, $examination)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        $this->guardPriceNotNegative($unitPrice, 'unit_price');
+        $from = $this->parseDateTime($effectiveFrom) ?? now();
+        $to = $this->parseDateTime($effectiveTo);
+        $this->guardEffectiveWindow($from, $to, 'effective_from', 'effective_to');
+
+        return DB::transaction(function () use ($actor, $examination, $unitPrice, $from, $to) {
+            return $this->applyExaminationPrice($actor, $examination, $unitPrice, $from, $to);
+        });
+    }
+
+    /**
+     * Deactivate an examination so it cannot be newly ordered (C2-T1).
+     *
+     * Historical orders and their snapshots are untouched.
+     */
+    public function deactivateExamination(User $actor, Examination $examination): Examination
+    {
+        if (! $this->examinationPolicy->update($actor, $examination)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        if (! $examination->is_active) {
+            throw ValidationException::withMessages([
+                'is_active' => ['Examination is already inactive.'],
+            ]);
+        }
+
+        return DB::transaction(function () use ($actor, $examination) {
+            $examination->forceFill(['is_active' => false])->save();
+
+            $this->auditRecorder->record($actor, AuditAction::ExaminationDeactivated, $examination, [
+                'code' => $examination->code,
+            ]);
+
+            return $examination->refresh();
+        });
+    }
+
+    /**
+     * Reactivate a deactivated examination (C2-T1).
+     */
+    public function reactivateExamination(User $actor, Examination $examination): Examination
+    {
+        if (! $this->examinationPolicy->update($actor, $examination)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        if ($examination->is_active) {
+            throw ValidationException::withMessages([
+                'is_active' => ['Examination is already active.'],
+            ]);
+        }
+
+        return DB::transaction(function () use ($actor, $examination) {
+            $examination->forceFill(['is_active' => true])->save();
+
+            $this->auditRecorder->record($actor, AuditAction::ExaminationReactivated, $examination, [
+                'code' => $examination->code,
+            ]);
+
+            return $examination->refresh();
+        });
+    }
+
+    /**
+     * List packages for an authorized viewer (C2-T1).
+     *
+     * @return Collection<int, Package>
+     */
+    public function listPackages(User $actor): Collection
+    {
+        $this->authorizePackageViewAny($actor);
+
+        return Package::query()
+            ->with(['priceRecords', 'versions.packageItems.examination'])
+            ->orderBy('code')
+            ->get();
+    }
+
+    /**
+     * Load one package for an authorized viewer (C2-T1).
+     */
+    public function findPackage(User $actor, Package $package): Package
+    {
+        if (! $this->packagePolicy->view($actor, $package)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        return $package->load(['priceRecords', 'versions.packageItems.examination']);
+    }
+
+    /**
+     * Create a package with its initial price record and first
+     * composition version (C2-T1).
+     *
+     * Components are validated before anything is written: at least
+     * one component, each examination exists and is active, no
+     * duplicate examination, positive quantities. The first version
+     * (version_number 1) carries the components and inherits the
+     * package saleable window unless explicit version bounds are
+     * supplied.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @param  array<int, array<string, mixed>>  $components
+     */
+    public function createPackage(User $actor, array $attributes, array $components): Package
+    {
+        if (! $this->packagePolicy->create($actor)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        $this->guardPackageCodeAvailable((string) $attributes['code']);
+        $this->guardPriceNotNegative($attributes['unit_price'] ?? null, 'unit_price');
+
+        $effectiveFrom = $this->parseDateTime($attributes['effective_from'] ?? null);
+        $effectiveTo = $this->parseDateTime($attributes['effective_to'] ?? null);
+        $this->guardEffectiveWindow($effectiveFrom, $effectiveTo, 'effective_from', 'effective_to');
+
+        $versionFrom = $this->parseDateTime($attributes['version_effective_from'] ?? null) ?? $effectiveFrom;
+        $versionTo = $this->parseDateTime($attributes['version_effective_to'] ?? null) ?? $effectiveTo;
+        $this->guardEffectiveWindow($versionFrom, $versionTo, 'version_effective_from', 'version_effective_to');
+        $this->guardWindowWithinPackageWindow($versionFrom, $versionTo, $effectiveFrom, $effectiveTo);
+
+        $resolvedComponents = $this->resolveComponents($components);
+
+        $priceEffectiveFrom = $effectiveFrom ?? now();
+
+        return DB::transaction(function () use ($actor, $attributes, $resolvedComponents, $effectiveFrom, $effectiveTo, $versionFrom, $versionTo, $priceEffectiveFrom) {
+            $package = Package::query()->create([
+                'code' => trim((string) $attributes['code']),
+                'name' => trim((string) $attributes['name']),
+                'description' => $attributes['description'] ?? null,
+                'unit_price' => $attributes['unit_price'],
+                'is_active' => $attributes['is_active'] ?? true,
+                'effective_from' => $effectiveFrom,
+                'effective_to' => $effectiveTo,
+            ]);
+
+            PackagePriceRecord::query()->create([
+                'package_id' => $package->id,
+                'unit_price' => $attributes['unit_price'],
+                'effective_from' => $priceEffectiveFrom,
+                'effective_to' => null,
+                'recorded_by' => $actor->id,
+            ]);
+
+            $version = PackageVersion::query()->create([
+                'package_id' => $package->id,
+                'version_number' => 1,
+                'effective_from' => $versionFrom,
+                'effective_to' => $versionTo,
+                'created_by' => $actor->id,
+            ]);
+
+            foreach ($resolvedComponents as $component) {
+                PackageItem::query()->create([
+                    'package_id' => $package->id,
+                    'package_version_id' => $version->id,
+                    'examination_id' => $component['examination']->id,
+                    'quantity' => $component['quantity'],
+                ]);
+            }
+
+            $this->auditRecorder->record($actor, AuditAction::PackageCreated, $package, [
+                'code' => $package->code,
+                'unit_price' => (string) $package->unit_price,
+                'effective_from' => $effectiveFrom?->toISOString(),
+                'effective_to' => $effectiveTo?->toISOString(),
+                'version_number' => $version->version_number,
+                'component_examination_ids' => array_map(fn (array $c) => $c['examination']->id, $resolvedComponents),
+            ]);
+
+            return $package->refresh()->load(['priceRecords', 'versions.packageItems.examination']);
+        });
+    }
+
+    /**
+     * Update package definition fields (C2-T1).
+     *
+     * Composition changes go through createPackageVersion (a new
+     * version) and price changes through recordPackagePrice, so
+     * historical versions and prices stay intact.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    public function updatePackage(User $actor, Package $package, array $attributes): Package
+    {
+        if (! $this->packagePolicy->update($actor, $package)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        if (isset($attributes['code'])) {
+            $this->guardPackageCodeAvailable((string) $attributes['code'], $package->id);
+        }
+
+        if (array_key_exists('unit_price', $attributes)) {
+            $this->guardPriceNotNegative($attributes['unit_price'], 'unit_price');
+        }
+
+        $newFrom = array_key_exists('effective_from', $attributes)
+            ? $this->parseDateTime($attributes['effective_from'])
+            : $package->effective_from;
+        $newTo = array_key_exists('effective_to', $attributes)
+            ? $this->parseDateTime($attributes['effective_to'])
+            : $package->effective_to;
+        $this->guardEffectiveWindow($newFrom, $newTo, 'effective_from', 'effective_to');
+
+        return DB::transaction(function () use ($actor, $package, $attributes, $newFrom, $newTo) {
+            $fields = [];
+
+            foreach (['code', 'name', 'description', 'is_active'] as $field) {
+                if (array_key_exists($field, $attributes)) {
+                    $fields[$field] = is_string($attributes[$field]) ? trim($attributes[$field]) : $attributes[$field];
+                }
+            }
+
+            if (array_key_exists('effective_from', $attributes)) {
+                $fields['effective_from'] = $newFrom;
+            }
+
+            if (array_key_exists('effective_to', $attributes)) {
+                $fields['effective_to'] = $newTo;
+            }
+
+            if ($fields !== []) {
+                $package->forceFill($fields)->save();
+            }
+
+            if (array_key_exists('unit_price', $attributes)) {
+                $this->applyPackagePrice($actor, $package, $attributes['unit_price'], now());
+            }
+
+            $this->auditRecorder->record($actor, AuditAction::PackageUpdated, $package, [
+                'code' => $package->code,
+                'changed_fields' => array_keys($fields),
+            ]);
+
+            return $package->refresh()->load(['priceRecords', 'versions.packageItems.examination']);
+        });
+    }
+
+    /**
+     * Record a new effective-dated package price (C2-T1).
+     *
+     * Append-only: prior records are never edited. When the new
+     * record is effective now (or in the past), the unit_price cache
+     * is refreshed to the price applicable now.
+     */
+    public function recordPackagePrice(User $actor, Package $package, mixed $unitPrice, mixed $effectiveFrom = null, mixed $effectiveTo = null): PackagePriceRecord
+    {
+        if (! $this->packagePolicy->update($actor, $package)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        $this->guardPriceNotNegative($unitPrice, 'unit_price');
+        $from = $this->parseDateTime($effectiveFrom) ?? now();
+        $to = $this->parseDateTime($effectiveTo);
+        $this->guardEffectiveWindow($from, $to, 'effective_from', 'effective_to');
+
+        return DB::transaction(function () use ($actor, $package, $unitPrice, $from, $to) {
+            return $this->applyPackagePrice($actor, $package, $unitPrice, $from, $to);
+        });
+    }
+
+    /**
+     * Create a new composition version for a package (C2-T1).
+     *
+     * The new version_number is one past the highest existing
+     * version. Components are validated exactly as on creation.
+     * Prior versions and their components are never edited, so
+     * orders that resolved an earlier version keep their meaning.
+     *
+     * @param  array<int, array<string, mixed>>  $components
+     * @param  array<string, mixed>  $window
+     */
+    public function createPackageVersion(User $actor, Package $package, array $components, array $window = []): PackageVersion
+    {
+        if (! $this->packagePolicy->update($actor, $package)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        $from = $this->parseDateTime($window['effective_from'] ?? null);
+        $to = $this->parseDateTime($window['effective_to'] ?? null);
+        $this->guardEffectiveWindow($from, $to, 'effective_from', 'effective_to');
+        $this->guardWindowWithinPackageWindow($from, $to, $package->effective_from, $package->effective_to);
+
+        $resolvedComponents = $this->resolveComponents($components);
+
+        return DB::transaction(function () use ($actor, $package, $resolvedComponents, $from, $to) {
+            $versionNumber = ((int) $package->versions()->max('version_number')) + 1;
+
+            $version = PackageVersion::query()->create([
+                'package_id' => $package->id,
+                'version_number' => $versionNumber,
+                'effective_from' => $from,
+                'effective_to' => $to,
+                'created_by' => $actor->id,
+            ]);
+
+            foreach ($resolvedComponents as $component) {
+                PackageItem::query()->create([
+                    'package_id' => $package->id,
+                    'package_version_id' => $version->id,
+                    'examination_id' => $component['examination']->id,
+                    'quantity' => $component['quantity'],
+                ]);
+            }
+
+            $this->auditRecorder->record($actor, AuditAction::PackageVersionCreated, $version, [
+                'package_code' => $package->code,
+                'version_number' => $version->version_number,
+                'effective_from' => $from?->toISOString(),
+                'effective_to' => $to?->toISOString(),
+                'component_examination_ids' => array_map(fn (array $c) => $c['examination']->id, $resolvedComponents),
+            ]);
+
+            return $version->load('packageItems.examination');
+        });
+    }
+
+    /**
+     * Deactivate a package so it cannot be newly ordered (C2-T1).
+     *
+     * Historical orders and their snapshots are untouched.
+     */
+    public function deactivatePackage(User $actor, Package $package): Package
+    {
+        if (! $this->packagePolicy->update($actor, $package)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        if (! $package->is_active) {
+            throw ValidationException::withMessages([
+                'is_active' => ['Package is already inactive.'],
+            ]);
+        }
+
+        return DB::transaction(function () use ($actor, $package) {
+            $package->forceFill(['is_active' => false])->save();
+
+            $this->auditRecorder->record($actor, AuditAction::PackageDeactivated, $package, [
+                'code' => $package->code,
+            ]);
+
+            return $package->refresh();
+        });
+    }
+
+    /**
+     * Reactivate a deactivated package (C2-T1).
+     */
+    public function reactivatePackage(User $actor, Package $package): Package
+    {
+        if (! $this->packagePolicy->update($actor, $package)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        if ($package->is_active) {
+            throw ValidationException::withMessages([
+                'is_active' => ['Package is already active.'],
+            ]);
+        }
+
+        return DB::transaction(function () use ($actor, $package) {
+            $package->forceFill(['is_active' => true])->save();
+
+            $this->auditRecorder->record($actor, AuditAction::PackageReactivated, $package, [
+                'code' => $package->code,
+            ]);
+
+            return $package->refresh();
+        });
+    }
+
+    /**
+     * Persist an examination price record and refresh the cache when
+     * the record is effective now. Caller must hold a transaction.
+     */
+    protected function applyExaminationPrice(User $actor, Examination $examination, mixed $unitPrice, \DateTimeInterface $from, ?\DateTimeInterface $to = null): ExaminationPriceRecord
+    {
+        $record = ExaminationPriceRecord::query()->create([
+            'examination_id' => $examination->id,
+            'unit_price' => $unitPrice,
+            'effective_from' => $from,
+            'effective_to' => $to,
+            'recorded_by' => $actor->id,
+        ]);
+
+        if ($from <= now() && ($to === null || $to > now())) {
+            $examination->forceFill(['unit_price' => $unitPrice])->save();
+        }
+
+        $this->auditRecorder->record($actor, AuditAction::ExaminationPriceRecorded, $record, [
+            'examination_code' => $examination->code,
+            'unit_price' => (string) $unitPrice,
+            'effective_from' => \Illuminate\Support\Carbon::instance(\DateTimeImmutable::createFromInterface($from))->toISOString(),
+            'effective_to' => $to !== null ? \Illuminate\Support\Carbon::instance(\DateTimeImmutable::createFromInterface($to))->toISOString() : null,
+        ]);
+
+        return $record;
+    }
+
+    /**
+     * Persist a package price record and refresh the cache when the
+     * record is effective now. Caller must hold a transaction.
+     */
+    protected function applyPackagePrice(User $actor, Package $package, mixed $unitPrice, \DateTimeInterface $from, ?\DateTimeInterface $to = null): PackagePriceRecord
+    {
+        $record = PackagePriceRecord::query()->create([
+            'package_id' => $package->id,
+            'unit_price' => $unitPrice,
+            'effective_from' => $from,
+            'effective_to' => $to,
+            'recorded_by' => $actor->id,
+        ]);
+
+        if ($from <= now() && ($to === null || $to > now())) {
+            $package->forceFill(['unit_price' => $unitPrice])->save();
+        }
+
+        $this->auditRecorder->record($actor, AuditAction::PackagePriceRecorded, $record, [
+            'package_code' => $package->code,
+            'unit_price' => (string) $unitPrice,
+            'effective_from' => \Illuminate\Support\Carbon::instance(\DateTimeImmutable::createFromInterface($from))->toISOString(),
+            'effective_to' => $to !== null ? \Illuminate\Support\Carbon::instance(\DateTimeImmutable::createFromInterface($to))->toISOString() : null,
+        ]);
+
+        return $record;
+    }
+
+    /**
+     * Validate and resolve package components (C2-T1).
+     *
+     * Rejects: empty composition, duplicate examination, unknown
+     * examination, inactive examination, non-positive quantity.
+     *
+     * @param  array<int, array<string, mixed>>  $components
+     * @return array<int, array{examination: Examination, quantity: int}>
+     */
+    protected function resolveComponents(array $components): array
+    {
+        if ($components === []) {
+            throw ValidationException::withMessages([
+                'components' => ['A package must include at least one component examination.'],
+            ]);
+        }
+
+        $resolved = [];
+        $seen = [];
+
+        foreach ($components as $index => $component) {
+            $examinationId = $component['examination_id'] ?? null;
+            $quantity = $component['quantity'] ?? 1;
+
+            if (! is_numeric($quantity) || (int) $quantity < 1) {
+                throw ValidationException::withMessages([
+                    "components.{$index}.quantity" => ['Component quantity must be a positive integer.'],
+                ]);
+            }
+
+            if ($examinationId === null || $examinationId === '') {
+                throw ValidationException::withMessages([
+                    "components.{$index}.examination_id" => ['A component examination is required.'],
+                ]);
+            }
+
+            if (isset($seen[(int) $examinationId])) {
+                throw ValidationException::withMessages([
+                    "components.{$index}.examination_id" => ['The same examination cannot be listed twice in one package version.'],
+                ]);
+            }
+
+            $seen[(int) $examinationId] = true;
+
+            $examination = Examination::query()->find($examinationId);
+
+            if ($examination === null) {
+                throw ValidationException::withMessages([
+                    "components.{$index}.examination_id" => ['The selected component examination does not exist.'],
+                ]);
+            }
+
+            if (! $examination->is_active) {
+                throw ValidationException::withMessages([
+                    "components.{$index}.examination_id" => ['An inactive examination cannot be added to a package.'],
+                ]);
+            }
+
+            $resolved[] = ['examination' => $examination, 'quantity' => (int) $quantity];
+        }
+
+        return $resolved;
+    }
+
+    protected function guardExaminationCodeAvailable(string $code, ?int $ignoreId = null): void
+    {
+        $exists = Examination::query()
+            ->where('code', trim($code))
+            ->when($ignoreId !== null, fn ($query) => $query->whereKeyNot($ignoreId))
+            ->exists();
+
+        if ($exists) {
+            throw ValidationException::withMessages([
+                'code' => ['An examination with this code already exists.'],
+            ]);
+        }
+    }
+
+    protected function guardPackageCodeAvailable(string $code, ?int $ignoreId = null): void
+    {
+        $exists = Package::query()
+            ->where('code', trim($code))
+            ->when($ignoreId !== null, fn ($query) => $query->whereKeyNot($ignoreId))
+            ->exists();
+
+        if ($exists) {
+            throw ValidationException::withMessages([
+                'code' => ['A package with this code already exists.'],
+            ]);
+        }
+    }
+
+    protected function guardPriceNotNegative(mixed $price, string $field): void
+    {
+        if ($price !== null && is_numeric($price) && (float) $price < 0) {
+            throw ValidationException::withMessages([
+                $field => ['Price must not be negative.'],
+            ]);
+        }
+    }
+
+    protected function guardEffectiveWindow(?\DateTimeInterface $from, ?\DateTimeInterface $to, string $fromField, string $toField): void
+    {
+        if ($from !== null && $to !== null && $to <= $from) {
+            throw ValidationException::withMessages([
+                $toField => ['The effective end must be after the effective start.'],
+            ]);
+        }
+    }
+
+    protected function guardWindowWithinPackageWindow(
+        ?\DateTimeInterface $from,
+        ?\DateTimeInterface $to,
+        ?\DateTimeInterface $packageFrom,
+        ?\DateTimeInterface $packageTo,
+    ): void {
+        if ($packageFrom !== null && $from !== null && $from < $packageFrom) {
+            throw ValidationException::withMessages([
+                'effective_from' => ['The version effective start must not be before the package effective start.'],
+            ]);
+        }
+
+        if ($packageTo !== null && $to !== null && $to > $packageTo) {
+            throw ValidationException::withMessages([
+                'effective_to' => ['The version effective end must not be after the package effective end.'],
+            ]);
+        }
+    }
+
+    protected function parseDateTime(mixed $value): ?\Illuminate\Support\Carbon
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        if ($value instanceof \DateTimeInterface) {
+            return \Illuminate\Support\Carbon::instance(\DateTimeImmutable::createFromInterface($value));
+        }
+
+        return \Illuminate\Support\Carbon::parse((string) $value);
+    }
+
+    protected function authorizeExaminationViewAny(User $actor): void
+    {
+        if (! $this->examinationPolicy->viewAny($actor)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+    }
+
+    protected function authorizePackageViewAny(User $actor): void
+    {
+        if (! $this->packagePolicy->viewAny($actor)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+    }
+}

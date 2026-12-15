@@ -1,5 +1,7 @@
 <?php
 
+use App\Modules\Catalog\Http\Controllers\ExaminationController;
+use App\Modules\Catalog\Http\Controllers\PackageController;
 use App\Modules\IdentityAccess\Http\Controllers\AuditEventController;
 use App\Modules\IdentityAccess\Http\Controllers\AuthController;
 use App\Modules\IdentityAccess\Http\Controllers\StaffAccountController;
@@ -52,5 +54,30 @@ Route::prefix('v1')->group(function () {
         // server-side by VisitPolicy via ManageVisitWorkflowService.
         Route::post('/visits', [VisitController::class, 'store']);
         Route::get('/visits/{visit}', [VisitController::class, 'show']);
+
+        // Catalog administration (C2-T1): examinations and packages
+        // are distinct, separately priced entries. Prices are
+        // effective-dated records; package composition is versioned.
+        // Authorization is enforced server-side by
+        // ExaminationPolicy/PackagePolicy via ManageCatalogService
+        // (manage_catalog for administration; manage_catalog or
+        // place_orders for browsing). No delete endpoints:
+        // deactivation is the retirement path.
+        Route::get('/catalog/examinations', [ExaminationController::class, 'index']);
+        Route::post('/catalog/examinations', [ExaminationController::class, 'store']);
+        Route::get('/catalog/examinations/{examination}', [ExaminationController::class, 'show']);
+        Route::put('/catalog/examinations/{examination}', [ExaminationController::class, 'update']);
+        Route::post('/catalog/examinations/{examination}/prices', [ExaminationController::class, 'recordPrice']);
+        Route::post('/catalog/examinations/{examination}/deactivate', [ExaminationController::class, 'deactivate']);
+        Route::post('/catalog/examinations/{examination}/reactivate', [ExaminationController::class, 'reactivate']);
+
+        Route::get('/catalog/packages', [PackageController::class, 'index']);
+        Route::post('/catalog/packages', [PackageController::class, 'store']);
+        Route::get('/catalog/packages/{package}', [PackageController::class, 'show']);
+        Route::put('/catalog/packages/{package}', [PackageController::class, 'update']);
+        Route::post('/catalog/packages/{package}/prices', [PackageController::class, 'recordPrice']);
+        Route::post('/catalog/packages/{package}/versions', [PackageController::class, 'storeVersion']);
+        Route::post('/catalog/packages/{package}/deactivate', [PackageController::class, 'deactivate']);
+        Route::post('/catalog/packages/{package}/reactivate', [PackageController::class, 'reactivate']);
     });
 });

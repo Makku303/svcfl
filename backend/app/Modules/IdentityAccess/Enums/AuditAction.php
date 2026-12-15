@@ -68,6 +68,21 @@ enum AuditAction: string
     // id and per-source counts only — never patient demographics.
     case LegacyImportCompleted = 'legacy_import.completed';
 
+    // Catalog (C2-T1): examination/package administration, price
+    // records, package versions, and deactivation. Details carry
+    // codes, prices, and effective windows only — never patient data.
+    case ExaminationCreated = 'examination.created';
+    case ExaminationUpdated = 'examination.updated';
+    case ExaminationPriceRecorded = 'examination.price_recorded';
+    case ExaminationDeactivated = 'examination.deactivated';
+    case ExaminationReactivated = 'examination.reactivated';
+    case PackageCreated = 'package.created';
+    case PackageUpdated = 'package.updated';
+    case PackagePriceRecorded = 'package.price_recorded';
+    case PackageVersionCreated = 'package.version_created';
+    case PackageDeactivated = 'package.deactivated';
+    case PackageReactivated = 'package.reactivated';
+
     // Legacy reconciliation and cutover (B3-T3): one event per
     // completed real reconciliation run, one per explicit sign-off of
     // its listed exceptions, and one per guarded rollback execution.

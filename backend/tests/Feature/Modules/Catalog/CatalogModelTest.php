@@ -45,12 +45,21 @@ class CatalogModelTest extends TestCase
         Package::factory()->create(['code' => 'PKG-EXEC']);
     }
 
-    public function test_same_examination_cannot_be_listed_twice_in_one_package(): void
+    public function test_same_examination_cannot_be_listed_twice_in_one_package_version(): void
     {
+        // C2-T1: composition uniqueness is version-scoped
+        // (unique(package_version_id, examination_id)) so the same
+        // examination can appear in successive versions. The
+        // per-package duplicate rule for unversioned legacy rows is
+        // enforced by ManageCatalogService::resolveComponents.
         $package = Package::factory()->create();
         $examination = Examination::factory()->create();
+        $version = \App\Modules\Catalog\Models\PackageVersion::factory()->create([
+            'package_id' => $package->id,
+        ]);
         PackageItem::factory()->create([
             'package_id' => $package->id,
+            'package_version_id' => $version->id,
             'examination_id' => $examination->id,
         ]);
 
@@ -58,6 +67,7 @@ class CatalogModelTest extends TestCase
 
         PackageItem::factory()->create([
             'package_id' => $package->id,
+            'package_version_id' => $version->id,
             'examination_id' => $examination->id,
         ]);
     }

@@ -12,6 +12,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  *
  * unique(package_id, examination_id) prevents listing the same
  * component twice in one package. Both keys restrict deletion.
+ * package_version_id (C2-T1) ties the component to the composition
+ * version it belongs to; NULL keeps the legacy unversioned
+ * composition working unchanged.
  */
 class PackageItem extends Model
 {
@@ -20,6 +23,7 @@ class PackageItem extends Model
 
     protected $fillable = [
         'package_id',
+        'package_version_id',
         'examination_id',
         'quantity',
     ];
@@ -44,5 +48,10 @@ class PackageItem extends Model
     public function examination(): BelongsTo
     {
         return $this->belongsTo(Examination::class, 'examination_id');
+    }
+
+    public function packageVersion(): BelongsTo
+    {
+        return $this->belongsTo(PackageVersion::class, 'package_version_id');
     }
 }

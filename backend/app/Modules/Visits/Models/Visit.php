@@ -27,6 +27,7 @@ class Visit extends Model
     protected $fillable = [
         'patient_id',
         'visit_number',
+        'idempotency_key',
         'checked_in_at',
         'registered_by',
         'status',
@@ -63,5 +64,15 @@ class Visit extends Model
     public function orders(): HasMany
     {
         return $this->hasMany(Order::class, 'visit_id');
+    }
+
+    /**
+     * Append-only status timeline (C1-T2), oldest first.
+     */
+    public function statusHistories(): HasMany
+    {
+        return $this->hasMany(VisitStatusHistory::class, 'visit_id')
+            ->orderBy('occurred_at')
+            ->orderBy('id');
     }
 }

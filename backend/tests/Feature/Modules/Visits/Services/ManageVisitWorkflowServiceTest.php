@@ -54,6 +54,18 @@ class ManageVisitWorkflowServiceTest extends TestCase
         $fresh = $visit->fresh();
         $this->assertSame(VisitStatus::Completed, $fresh->status);
         $this->assertNotNull($fresh->completed_at);
+
+        // C1-T2: each committed transition appends a status-history row.
+        $this->assertDatabaseHas('visit_status_histories', [
+            'visit_id' => $visit->id,
+            'status' => VisitStatus::InProgress->value,
+            'actor_id' => $actor->id,
+        ]);
+        $this->assertDatabaseHas('visit_status_histories', [
+            'visit_id' => $visit->id,
+            'status' => VisitStatus::Completed->value,
+            'actor_id' => $actor->id,
+        ]);
     }
 
     public function test_visit_cannot_complete_with_active_orders(): void
@@ -87,6 +99,13 @@ class ManageVisitWorkflowServiceTest extends TestCase
         $this->assertSame('Patient left before testing', $freshActive->cancellation_reason);
 
         $this->assertSame(OrderStatus::Completed, $done->fresh()->status);
+
+        // C1-T2: cancellation appends a history row carrying the reason.
+        $this->assertDatabaseHas('visit_status_histories', [
+            'visit_id' => $visit->id,
+            'status' => VisitStatus::Cancelled->value,
+            'actor_id' => $actor->id,
+        ]);
     }
 
     public function test_cancelling_a_visit_requires_a_reason(): void

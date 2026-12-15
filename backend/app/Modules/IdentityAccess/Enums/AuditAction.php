@@ -24,7 +24,8 @@ enum AuditAction: string
     case PasswordRecoveryInitiated = 'password_recovery.initiated';
     case PasswordReset = 'password_reset.completed';
 
-    // Visits (B3-T1)
+    // Visits (B3-T1; C1-T2 check-in)
+    case VisitCheckedIn = 'visit.checked_in';
     case VisitStartedProgress = 'visit.started_progress';
     case VisitCompleted = 'visit.completed';
     case VisitCancelled = 'visit.cancelled';

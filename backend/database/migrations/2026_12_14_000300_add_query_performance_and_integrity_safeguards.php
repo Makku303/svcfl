@@ -110,7 +110,11 @@ return new class extends Migration
      * On INSERT the id is not yet known to the trigger (NEW.id is NULL
      * under AUTOINCREMENT), so the guard bites on UPDATE; the FK plus
      * service creation flow (recollect/reverse link to an existing row)
-     * prevents self-reference at creation time.
+     * prevents self-reference at creation time. MySQL cannot express
+     * this guard as a CHECK constraint at all: referencing an
+     * AUTO_INCREMENT column in a CHECK clause is rejected (error
+     * 1901), so the MySQL checks below omit the self-reference clause
+     * and rely on the FK + service flow, as on INSERT under SQLite.
      *
      * Quantity/amount guards (universally true):
      * - order_items.quantity > 0 and package_items.quantity > 0:
@@ -126,30 +130,38 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('visits', function (Blueprint $table) {
-            $table->index(['status', 'checked_in_at'], 'visits_status_checked_in_at_index');
-        });
+        // Guarded with hasIndex: MySQL DDL auto-commits, so a failure
+        // part-way through this migration (e.g. a rejected CHECK
+        // constraint) leaves earlier indexes created without the
+        // migration being recorded as run. Skipping existing indexes
+        // makes a re-run after such a partial failure safe.
+        $indexes = [
+            'visits' => [['status', 'checked_in_at'], 'visits_status_checked_in_at_index'],
+            'orders' => [['status', 'created_at'], 'orders_status_created_at_index'],
+            'ordered_examinations' => [['status', 'created_at'], 'ordered_examinations_status_created_at_index'],
+            'specimens' => [
+                [['status', 'collected_at'], 'specimens_status_collected_at_index'],
+                [['status', 'received_at'], 'specimens_status_received_at_index'],
+            ],
+            'results' => [['status', 'entered_at'], 'results_status_entered_at_index'],
+            'payments' => [['status', 'received_at'], 'payments_status_received_at_index'],
+        ];
 
-        Schema::table('orders', function (Blueprint $table) {
-            $table->index(['status', 'created_at'], 'orders_status_created_at_index');
-        });
+        foreach ($indexes as $tableName => $tableIndexes) {
+            // Single-index tables are stored as one [columns, name]
+            // pair: element 0 is the columns array, element 1 the name.
+            if (isset($tableIndexes[1]) && is_string($tableIndexes[1])) {
+                $tableIndexes = [$tableIndexes];
+            }
 
-        Schema::table('ordered_examinations', function (Blueprint $table) {
-            $table->index(['status', 'created_at'], 'ordered_examinations_status_created_at_index');
-        });
-
-        Schema::table('specimens', function (Blueprint $table) {
-            $table->index(['status', 'collected_at'], 'specimens_status_collected_at_index');
-            $table->index(['status', 'received_at'], 'specimens_status_received_at_index');
-        });
-
-        Schema::table('results', function (Blueprint $table) {
-            $table->index(['status', 'entered_at'], 'results_status_entered_at_index');
-        });
-
-        Schema::table('payments', function (Blueprint $table) {
-            $table->index(['status', 'received_at'], 'payments_status_received_at_index');
-        });
+            foreach ($tableIndexes as [$columns, $indexName]) {
+                if (! Schema::hasIndex($tableName, $indexName)) {
+                    Schema::table($tableName, function (Blueprint $table) use ($columns, $indexName) {
+                        $table->index($columns, $indexName);
+                    });
+                }
+            }
+        }
 
         $driver = DB::connection()->getDriverName();
 
@@ -296,8 +308,8 @@ return new class extends Migration
             'visits_status_check' => "ALTER TABLE visits ADD CONSTRAINT visits_status_check CHECK (status IN ('checked_in', 'in_progress', 'completed', 'cancelled') AND (status <> 'cancelled' OR (cancelled_at IS NOT NULL AND cancellation_reason IS NOT NULL AND TRIM(cancellation_reason) <> '')))",
             'orders_status_check' => "ALTER TABLE orders ADD CONSTRAINT orders_status_check CHECK (status IN ('placed', 'in_progress', 'completed', 'cancelled') AND (status <> 'cancelled' OR (cancelled_at IS NOT NULL AND cancellation_reason IS NOT NULL AND TRIM(cancellation_reason) <> '')))",
             'ordered_examinations_status_check' => "ALTER TABLE ordered_examinations ADD CONSTRAINT ordered_examinations_status_check CHECK (status IN ('pending', 'in_progress', 'completed', 'cancelled') AND (status <> 'cancelled' OR (cancelled_at IS NOT NULL AND cancellation_reason IS NOT NULL AND TRIM(cancellation_reason) <> '')))",
-            'payments_integrity_check' => "ALTER TABLE payments ADD CONSTRAINT payments_integrity_check CHECK (status IN ('posted', 'reversed') AND amount <> 0 AND (reverses_payment_id IS NULL OR reverses_payment_id <> id))",
-            'specimens_integrity_check' => "ALTER TABLE specimens ADD CONSTRAINT specimens_integrity_check CHECK (status IN ('awaiting_collection', 'collected', 'received', 'in_process', 'completed', 'rejected', 'recollection_required') AND (status <> 'recollection_required' OR (recollection_required_at IS NOT NULL AND rejection_reason IS NOT NULL AND TRIM(rejection_reason) <> '')) AND (replaces_specimen_id IS NULL OR replaces_specimen_id <> id))",
+            'payments_integrity_check' => "ALTER TABLE payments ADD CONSTRAINT payments_integrity_check CHECK (status IN ('posted', 'reversed') AND amount <> 0)",
+            'specimens_integrity_check' => "ALTER TABLE specimens ADD CONSTRAINT specimens_integrity_check CHECK (status IN ('awaiting_collection', 'collected', 'received', 'in_process', 'completed', 'rejected', 'recollection_required') AND (status <> 'recollection_required' OR (recollection_required_at IS NOT NULL AND rejection_reason IS NOT NULL AND TRIM(rejection_reason) <> '')))",
             'results_status_check' => "ALTER TABLE results ADD CONSTRAINT results_status_check CHECK (status IN ('draft', 'entered', 'needs_review', 'authorized', 'released', 'amended') AND (status <> 'needs_review' OR reviewed_at IS NOT NULL) AND (status <> 'authorized' OR (authorized_by IS NOT NULL AND authorized_at IS NOT NULL)) AND (status <> 'amended' OR amended_at IS NOT NULL))",
             'order_items_quantity_check' => "ALTER TABLE order_items ADD CONSTRAINT order_items_quantity_check CHECK (quantity > 0)",
             'package_items_quantity_check' => "ALTER TABLE package_items ADD CONSTRAINT package_items_quantity_check CHECK (quantity > 0)",
@@ -306,8 +318,21 @@ return new class extends Migration
 
     private function createMysqlChecks(): void
     {
-        foreach ($this->mysqlCheckDefinitions() as $sql) {
-            DB::statement($sql);
+        // Guarded like the indexes above: MySQL/MariaDB DDL
+        // auto-commits, so a partial failure can leave some CHECK
+        // constraints created without the migration being recorded
+        // as run. Skip constraints that already exist so a re-run
+        // after such a partial failure is safe.
+        $existing = DB::table('information_schema.TABLE_CONSTRAINTS')
+            ->where('CONSTRAINT_SCHEMA', DB::getDatabaseName())
+            ->where('CONSTRAINT_TYPE', 'CHECK')
+            ->pluck('CONSTRAINT_NAME')
+            ->all();
+
+        foreach ($this->mysqlCheckDefinitions() as $name => $sql) {
+            if (! in_array($name, $existing, true)) {
+                DB::statement($sql);
+            }
         }
     }
 

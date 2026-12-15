@@ -4,6 +4,7 @@ use App\Modules\IdentityAccess\Http\Controllers\AuditEventController;
 use App\Modules\IdentityAccess\Http\Controllers\AuthController;
 use App\Modules\IdentityAccess\Http\Controllers\StaffAccountController;
 use App\Modules\PatientRegistry\Http\Controllers\PatientController;
+use App\Modules\Visits\Http\Controllers\VisitController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -44,5 +45,12 @@ Route::prefix('v1')->group(function () {
         Route::get('/patients/search', [PatientController::class, 'search']);
         Route::post('/patients', [PatientController::class, 'store']);
         Route::post('/patients/{patient}/merge', [PatientController::class, 'merge']);
+
+        // Visit check-in and summary (C1-T2, A1-D02): transactional
+        // creation with atomic YYYYMMDD-#### visit-number allocation
+        // and idempotent replay. Authorization is enforced
+        // server-side by VisitPolicy via ManageVisitWorkflowService.
+        Route::post('/visits', [VisitController::class, 'store']);
+        Route::get('/visits/{visit}', [VisitController::class, 'show']);
     });
 });

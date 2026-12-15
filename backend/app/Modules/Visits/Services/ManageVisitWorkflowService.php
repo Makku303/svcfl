@@ -173,19 +173,25 @@ class ManageVisitWorkflowService
      *
      * Must be called inside the check-in transaction. Existing rows
      * for the day are locked (lockForUpdate) so concurrent
-     * transactions serialize on the count; the unique constraint on
-     * visit_number remains the backstop if a writer bypasses the lock.
+     * transactions serialize on the allocation; the unique constraint
+     * on visit_number remains the backstop if a writer bypasses the
+     * lock. The next sequence is one past the highest suffix already
+     * used that day — never a row count — so a gap in the day's
+     * sequence (e.g. a rolled-back or legacy-imported number) cannot
+     * make allocation collide with an existing number on every retry.
      */
     protected function allocateVisitNumber(\DateTimeInterface $checkedInAt): string
     {
         $prefix = $checkedInAt->format('Ymd');
 
-        $count = Visit::query()
+        $highest = Visit::query()
             ->where('visit_number', 'like', $prefix.'-%')
             ->lockForUpdate()
-            ->count();
+            ->pluck('visit_number')
+            ->map(fn (string $number): int => (int) substr($number, strlen($prefix) + 1))
+            ->max() ?? 0;
 
-        return sprintf('%s-%04d', $prefix, $count + 1);
+        return sprintf('%s-%04d', $prefix, $highest + 1);
     }
 
     protected function isUniqueViolation(QueryException $exception): bool

@@ -3,6 +3,7 @@
 namespace App\Modules\Catalog\Services;
 
 use App\Modules\Catalog\Models\Examination;
+use App\Modules\Catalog\Models\ExaminationClinicalMetadataApproval;
 use App\Modules\Catalog\Models\ExaminationPriceRecord;
 use App\Modules\Catalog\Models\Package;
 use App\Modules\Catalog\Models\PackageItem;
@@ -40,11 +41,19 @@ use Illuminate\Validation\ValidationException;
  * newly ordered (isOrderableAt) while historical orders remain
  * readable.
  *
- * Clinical metadata gate (A1-D07, C2-T3): reference_range and
- * critical_threshold are accepted as nullable generic metadata only
- * and are never defaulted or seeded with clinical values here.
- * Enabling approved values requires the C2-T3 approval record
- * (source, named approver, effective dates).
+ * Clinical metadata gate (A1-D07, C2-T3): the four fields that
+ * affect clinical interpretation/reporting (specimen_type,
+ * preparation_instructions, reference_range, critical_threshold)
+ * may only be entered or changed to a new non-empty value when the
+ * actor holds enable_clinical_metadata and supplies approval
+ * details (source, approver role label, effective window) for each
+ * such field; the approval records are created in the same
+ * transaction, bound to the exact value by sha256. Clearing a
+ * gated field, or re-submitting its unchanged value, needs no new
+ * approval. Values stored before this gate remain readable as
+ * pending_review ("grandfather but review") until approved in
+ * place via approveClinicalMetadata. No clinical values are ever
+ * defaulted or seeded here.
  *
  * Authorization: manage_catalog via ExaminationPolicy/PackagePolicy
  * (catalog_administrator only, B1-T1). Browsing requires
@@ -72,7 +81,7 @@ class ManageCatalogService
         $this->authorizeExaminationViewAny($actor);
 
         return Examination::query()
-            ->with('priceRecords')
+            ->with(['priceRecords', 'clinicalMetadataApprovals'])
             ->orderBy('code')
             ->get();
     }
@@ -86,7 +95,7 @@ class ManageCatalogService
             throw new AuthorizationException('This action is unauthorized.');
         }
 
-        return $examination->load('priceRecords');
+        return $examination->load(['priceRecords', 'clinicalMetadataApprovals']);
     }
 
     /**
@@ -106,9 +115,14 @@ class ManageCatalogService
         $this->guardExaminationCodeAvailable((string) $attributes['code']);
         $this->guardPriceNotNegative($attributes['unit_price'] ?? null, 'unit_price');
 
+        // C2-T3 gate (A1-D07): any non-empty gated clinical value on
+        // create needs enable_clinical_metadata plus approval
+        // details for that field; nothing is written otherwise.
+        $approvals = $this->guardClinicalMetadataGate($actor, null, $attributes);
+
         $effectiveFrom = $this->parseDateTime($attributes['effective_from'] ?? null) ?? now();
 
-        return DB::transaction(function () use ($actor, $attributes, $effectiveFrom) {
+        return DB::transaction(function () use ($actor, $attributes, $effectiveFrom, $approvals) {
             $examination = Examination::query()->create([
                 'code' => trim((string) $attributes['code']),
                 'name' => trim((string) $attributes['name']),
@@ -136,7 +150,11 @@ class ManageCatalogService
                 'effective_from' => $effectiveFrom->toISOString(),
             ]);
 
-            return $examination->load('priceRecords');
+            foreach ($approvals as $field => $approval) {
+                $this->recordClinicalMetadataApproval($actor, $examination, $field, (string) $examination->getAttribute($field), $approval);
+            }
+
+            return $examination->load(['priceRecords', 'clinicalMetadataApprovals']);
         });
     }
 
@@ -163,7 +181,13 @@ class ManageCatalogService
             $this->guardPriceNotNegative($attributes['unit_price'], 'unit_price');
         }
 
-        return DB::transaction(function () use ($actor, $examination, $attributes) {
+        // C2-T3 gate (A1-D07): changing a gated clinical field to a
+        // new non-empty value needs enable_clinical_metadata plus
+        // approval details for that field; clearing a field or
+        // re-submitting its unchanged value needs no new approval.
+        $approvals = $this->guardClinicalMetadataGate($actor, $examination, $attributes);
+
+        return DB::transaction(function () use ($actor, $examination, $attributes, $approvals) {
             $fields = [];
 
             foreach (['code', 'name', 'description', 'specimen_type', 'preparation_instructions', 'unit', 'reference_range', 'critical_threshold', 'is_active'] as $field) {
@@ -185,7 +209,52 @@ class ManageCatalogService
                 'changed_fields' => array_keys($fields),
             ]);
 
-            return $examination->refresh()->load('priceRecords');
+            foreach ($approvals as $field => $approval) {
+                $this->recordClinicalMetadataApproval($actor, $examination, $field, (string) $examination->getAttribute($field), $approval);
+            }
+
+            return $examination->refresh()->load(['priceRecords', 'clinicalMetadataApprovals']);
+        });
+    }
+
+    /**
+     * Approve the examination's current value for one gated
+     * clinical metadata field (C2-T3, A1-D07).
+     *
+     * This is the "grandfather but review" path: a value stored
+     * before the gate (or entered with approval) is approved in
+     * place without changing it. The approval is bound to the
+     * current value by sha256; editing the field later requires a
+     * new approval for the new value. Requires the
+     * enable_clinical_metadata permission — manage_catalog alone
+     * never suffices.
+     *
+     * @param  array<string, mixed>  $approvalAttributes  source, approver_role_label, effective_from, effective_to
+     */
+    public function approveClinicalMetadata(User $actor, Examination $examination, string $field, array $approvalAttributes): ExaminationClinicalMetadataApproval
+    {
+        if (! $this->examinationPolicy->enableClinicalMetadata($actor, $examination)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        if (! in_array($field, ExaminationClinicalMetadataApproval::GATED_FIELDS, true)) {
+            throw ValidationException::withMessages([
+                'field' => ['The selected clinical metadata field is not a gated field.'],
+            ]);
+        }
+
+        $value = $examination->getAttribute($field);
+
+        if ($value === null || trim((string) $value) === '') {
+            throw ValidationException::withMessages([
+                'field' => ['There is no current value to approve for this field.'],
+            ]);
+        }
+
+        $approval = $this->normalizeClinicalMetadataApproval($approvalAttributes, 'clinical_metadata_approval');
+
+        return DB::transaction(function () use ($actor, $examination, $field, $value, $approval) {
+            return $this->recordClinicalMetadataApproval($actor, $examination, $field, (string) $value, $approval);
         });
     }
 
@@ -694,6 +763,165 @@ class ManageCatalogService
         }
 
         return $resolved;
+    }
+
+    /**
+     * Enforce the C2-T3 clinical metadata gate (A1-D07) for a
+     * create ($examination null) or update payload.
+     *
+     * A gated field being set to a non-empty value that differs
+     * from the currently stored value (on create: any non-empty
+     * gated value) requires the actor to hold
+     * enable_clinical_metadata AND to supply approval details for
+     * that field under clinical_metadata_approvals.{field}.
+     * Clearing a gated field (null/empty) is always allowed, as is
+     * re-submitting its unchanged value. Throws a field-level
+     * ValidationException before anything is written.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @return array<string, array{source: string, approver_role_label: string, effective_from: \Illuminate\Support\Carbon, effective_to: ?\Illuminate\Support\Carbon}>
+     *         Normalized approval details keyed by gated field.
+     */
+    protected function guardClinicalMetadataGate(User $actor, ?Examination $examination, array $attributes): array
+    {
+        $supplied = $attributes['clinical_metadata_approvals'] ?? null;
+        $supplied = is_array($supplied) ? $supplied : [];
+
+        $errors = [];
+        $approvals = [];
+
+        foreach (ExaminationClinicalMetadataApproval::GATED_FIELDS as $field) {
+            if (! array_key_exists($field, $attributes)) {
+                continue;
+            }
+
+            $newValue = $attributes[$field];
+
+            // Clearing a gated field is always allowed.
+            if ($newValue === null || (is_string($newValue) && trim($newValue) === '')) {
+                continue;
+            }
+
+            $currentValue = $examination?->getAttribute($field);
+
+            // Re-submitting the unchanged value is a no-op: no new
+            // approval is required (and none is recorded).
+            if ($currentValue !== null && trim((string) $currentValue) === trim((string) $newValue)) {
+                continue;
+            }
+
+            if (! $this->examinationPolicy->enableClinicalMetadata($actor, $examination ?? new Examination)) {
+                $errors[$field] = ['This clinical metadata value requires the enable_clinical_metadata permission to enter or change.'];
+                continue;
+            }
+
+            $details = $supplied[$field] ?? null;
+
+            if (! is_array($details)) {
+                $errors[$field] = ['Approval details (source, approver role label, and effective dates) are required to enter or change this clinical metadata value.'];
+                continue;
+            }
+
+            try {
+                $approvals[$field] = $this->normalizeClinicalMetadataApproval($details, "clinical_metadata_approvals.{$field}");
+            } catch (ValidationException $exception) {
+                $errors = array_merge($errors, $exception->errors());
+            }
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        return $approvals;
+    }
+
+    /**
+     * Validate and normalize one approval detail set (C2-T3):
+     * source and approver role label are required non-empty
+     * strings, effective_from is required, effective_to is
+     * optional and must be after effective_from. $keyPrefix is the
+     * validation key prefix (nested payload key, or the standalone
+     * approve endpoint's key).
+     *
+     * @param  array<string, mixed>  $details
+     * @return array{source: string, approver_role_label: string, effective_from: \Illuminate\Support\Carbon, effective_to: ?\Illuminate\Support\Carbon}
+     */
+    protected function normalizeClinicalMetadataApproval(array $details, string $keyPrefix): array
+    {
+        $errors = [];
+
+        $source = isset($details['source']) && is_string($details['source']) ? trim($details['source']) : '';
+
+        if ($source === '') {
+            $errors["{$keyPrefix}.source"] = ['An approval source is required.'];
+        }
+
+        $roleLabel = isset($details['approver_role_label']) && is_string($details['approver_role_label']) ? trim($details['approver_role_label']) : '';
+
+        if ($roleLabel === '') {
+            $errors["{$keyPrefix}.approver_role_label"] = ['An approver role label is required.'];
+        } elseif (! in_array($roleLabel, ExaminationClinicalMetadataApproval::APPROVER_ROLE_LABELS, true)) {
+            $errors["{$keyPrefix}.approver_role_label"] = ['The approver role label must be one of: '.implode(', ', ExaminationClinicalMetadataApproval::APPROVER_ROLE_LABELS).'.'];
+        }
+
+        $from = $this->parseDateTime($details['effective_from'] ?? null);
+
+        if ($from === null) {
+            $errors["{$keyPrefix}.effective_from"] = ['An approval effective start date is required.'];
+        }
+
+        $to = $this->parseDateTime($details['effective_to'] ?? null);
+
+        if ($from !== null && $to !== null && $to <= $from) {
+            $errors["{$keyPrefix}.effective_to"] = ['The approval effective end must be after the effective start.'];
+        }
+
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        return [
+            'source' => $source,
+            'approver_role_label' => $roleLabel,
+            'effective_from' => $from,
+            'effective_to' => $to,
+        ];
+    }
+
+    /**
+     * Persist one clinical metadata approval bound to $value and
+     * audit it. Caller must hold a transaction. Audit details
+     * carry the field, source, approver role label, effective
+     * window, and a short value-hash prefix only — never the
+     * clinical value itself.
+     *
+     * @param  array{source: string, approver_role_label: string, effective_from: \Illuminate\Support\Carbon, effective_to: ?\Illuminate\Support\Carbon}  $approval
+     */
+    protected function recordClinicalMetadataApproval(User $actor, Examination $examination, string $field, string $value, array $approval): ExaminationClinicalMetadataApproval
+    {
+        $record = ExaminationClinicalMetadataApproval::query()->create([
+            'examination_id' => $examination->id,
+            'field_name' => $field,
+            'value_hash' => ExaminationClinicalMetadataApproval::hashValue($value),
+            'source' => $approval['source'],
+            'approver_id' => $actor->id,
+            'approver_role_label' => $approval['approver_role_label'],
+            'effective_from' => $approval['effective_from'],
+            'effective_to' => $approval['effective_to'],
+        ]);
+
+        $this->auditRecorder->record($actor, AuditAction::ExaminationClinicalMetadataApproved, $examination, [
+            'examination_code' => $examination->code,
+            'field' => $field,
+            'value_hash_prefix' => substr($record->value_hash, 0, 12),
+            'source' => $record->source,
+            'approver_role_label' => $record->approver_role_label,
+            'effective_from' => $record->effective_from?->toISOString(),
+            'effective_to' => $record->effective_to?->toISOString(),
+        ]);
+
+        return $record;
     }
 
     protected function guardExaminationCodeAvailable(string $code, ?int $ignoreId = null): void

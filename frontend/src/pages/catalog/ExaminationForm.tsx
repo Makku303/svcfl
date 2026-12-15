@@ -2,25 +2,53 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getErrorMessage, getFieldErrors } from '../../api/errors';
 import type {
+  ClinicalMetadataApprovalDetails,
   CreateExaminationPayload,
   Examination,
+  GatedClinicalField,
   UpdateExaminationPayload,
 } from '../../api/types';
-import { fieldError, fromLocalInputValue } from './catalog-utils';
+import {
+  emptyApprovalValues,
+  fieldError,
+  fromLocalInputValue,
+  type ApprovalFieldValues,
+} from './catalog-utils';
 import { ErrorSummary } from './catalog-shared';
+import ClinicalMetadataApprovalFields from './ClinicalMetadataApprovalFields';
 
 interface ExaminationFormProps {
   idPrefix: string;
   examination?: Examination;
+  canEnableClinicalMetadata: boolean;
   onSubmit: (
     payload: CreateExaminationPayload | UpdateExaminationPayload,
   ) => Promise<unknown>;
   onDone: () => void;
 }
 
+const GATED_FIELDS: GatedClinicalField[] = [
+  'specimen_type',
+  'preparation_instructions',
+  'reference_range',
+  'critical_threshold',
+];
+
+function approvalDetails(
+  values: ApprovalFieldValues,
+): ClinicalMetadataApprovalDetails {
+  return {
+    source: values.source.trim(),
+    approver_role_label: values.approverRoleLabel.trim(),
+    effective_from: fromLocalInputValue(values.effectiveFrom),
+    effective_to: fromLocalInputValue(values.effectiveTo),
+  };
+}
+
 export default function ExaminationForm({
   idPrefix,
   examination,
+  canEnableClinicalMetadata,
   onSubmit,
   onDone,
 }: ExaminationFormProps) {
@@ -34,12 +62,70 @@ export default function ExaminationForm({
   const [preparation, setPreparation] = useState(
     examination?.preparation_instructions ?? '',
   );
+  const [referenceRange, setReferenceRange] = useState(
+    examination?.reference_range ?? '',
+  );
+  const [criticalThreshold, setCriticalThreshold] = useState(
+    examination?.critical_threshold ?? '',
+  );
   const [unitPrice, setUnitPrice] = useState('');
   const [unit, setUnit] = useState(examination?.unit ?? '');
   const [effectiveFrom, setEffectiveFrom] = useState('');
   const [isActive, setIsActive] = useState(examination?.is_active ?? true);
+  const [approvals, setApprovals] = useState<
+    Record<GatedClinicalField, ApprovalFieldValues>
+  >({
+    specimen_type: emptyApprovalValues,
+    preparation_instructions: emptyApprovalValues,
+    reference_range: emptyApprovalValues,
+    critical_threshold: emptyApprovalValues,
+  });
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const gatedValues: Record<GatedClinicalField, string> = {
+    specimen_type: specimenType,
+    preparation_instructions: preparation,
+    reference_range: referenceRange,
+    critical_threshold: criticalThreshold,
+  };
+
+  // A gated field needs approval details when its value is new or
+  // changed (non-empty and different from the stored value).
+  // Clearing a field or leaving it unchanged needs no approval.
+  const needsApproval = (field: GatedClinicalField): boolean => {
+    const next = gatedValues[field].trim() || null;
+    if (next === null) {
+      return false;
+    }
+    const current = examination?.[field] ?? null;
+    return next !== current;
+  };
+
+  const changedGatedFields = GATED_FIELDS.filter(needsApproval);
+
+  // Stored gated values that are not yet approved (grandfathered
+  // pending_review / expired approvals) — surfaced so staff see the
+  // current approval state before editing.
+  const unapprovedStoredFields = examination
+    ? GATED_FIELDS.filter(
+        (field) =>
+          (examination[field] ?? null) !== null &&
+          examination.clinical_metadata_status[field] !== 'approved',
+      )
+    : [];
+
+  function approvalPayload(): Partial<
+    Record<GatedClinicalField, ClinicalMetadataApprovalDetails>
+  > {
+    const payload: Partial<
+      Record<GatedClinicalField, ClinicalMetadataApprovalDetails>
+    > = {};
+    for (const field of changedGatedFields) {
+      payload[field] = approvalDetails(approvals[field]);
+    }
+    return payload;
+  }
 
   const mutation = useMutation({
     mutationFn: (payload: CreateExaminationPayload | UpdateExaminationPayload) =>
@@ -74,10 +160,13 @@ export default function ExaminationForm({
         description: description.trim() || null,
         specimen_type: specimenType.trim() || null,
         preparation_instructions: preparation.trim() || null,
+        reference_range: referenceRange.trim() || null,
+        critical_threshold: criticalThreshold.trim() || null,
         unit_price: unitPrice.trim(),
         unit: unit.trim() || null,
         is_active: isActive,
         effective_from: fromLocalInputValue(effectiveFrom),
+        clinical_metadata_approvals: approvalPayload(),
       };
       mutation.mutate(payload);
       return;
@@ -95,11 +184,20 @@ export default function ExaminationForm({
     if ((preparation.trim() || null) !== (examination?.preparation_instructions ?? null)) {
       payload.preparation_instructions = preparation.trim() || null;
     }
+    if ((referenceRange.trim() || null) !== (examination?.reference_range ?? null)) {
+      payload.reference_range = referenceRange.trim() || null;
+    }
+    if ((criticalThreshold.trim() || null) !== (examination?.critical_threshold ?? null)) {
+      payload.critical_threshold = criticalThreshold.trim() || null;
+    }
     if (unitPrice.trim() !== '') payload.unit_price = unitPrice.trim();
     if ((unit.trim() || null) !== (examination?.unit ?? null)) {
       payload.unit = unit.trim() || null;
     }
     if (isActive !== (examination?.is_active ?? true)) payload.is_active = isActive;
+    if (changedGatedFields.length > 0) {
+      payload.clinical_metadata_approvals = approvalPayload();
+    }
     mutation.mutate(payload);
   }
 
@@ -108,6 +206,8 @@ export default function ExaminationForm({
   const descriptionError = fieldError(errors, 'description');
   const specimenError = fieldError(errors, 'specimen_type');
   const preparationError = fieldError(errors, 'preparation_instructions');
+  const referenceRangeError = fieldError(errors, 'reference_range');
+  const criticalThresholdError = fieldError(errors, 'critical_threshold');
   const priceError = fieldError(errors, 'unit_price');
   const unitError = fieldError(errors, 'unit');
   const effectiveFromError = fieldError(errors, 'effective_from');
@@ -202,6 +302,73 @@ export default function ExaminationForm({
           <p className="field__error" id={`${idPrefix}-preparation-error`}>{preparationError}</p>
         ) : null}
       </div>
+      <div className="field-row">
+        <div className="field">
+          <label htmlFor={`${idPrefix}-reference-range`}>Reference range</label>
+          <textarea
+            id={`${idPrefix}-reference-range`}
+            rows={2}
+            value={referenceRange}
+            onChange={(e) => setReferenceRange(e.target.value)}
+            aria-describedby={referenceRangeError ? `${idPrefix}-reference-range-error` : undefined}
+          />
+          {referenceRangeError ? (
+            <p className="field__error" id={`${idPrefix}-reference-range-error`}>{referenceRangeError}</p>
+          ) : null}
+        </div>
+        <div className="field">
+          <label htmlFor={`${idPrefix}-critical-threshold`}>Critical threshold</label>
+          <input
+            id={`${idPrefix}-critical-threshold`}
+            type="text"
+            value={criticalThreshold}
+            onChange={(e) => setCriticalThreshold(e.target.value)}
+            aria-describedby={criticalThresholdError ? `${idPrefix}-critical-threshold-error` : undefined}
+          />
+          {criticalThresholdError ? (
+            <p className="field__error" id={`${idPrefix}-critical-threshold-error`}>{criticalThresholdError}</p>
+          ) : null}
+        </div>
+      </div>
+      {unapprovedStoredFields.length > 0 ? (
+        <div className="alert" role="note">
+          <p>
+            Not yet approved: {unapprovedStoredFields.join(', ')} (
+            {unapprovedStoredFields
+              .map((field) => examination?.clinical_metadata_status[field])
+              .join(', ')}
+            ). These stored values remain readable but are not treated as
+            approved until an approval is recorded.
+          </p>
+        </div>
+      ) : null}
+      {changedGatedFields.length > 0 ? (
+        <div className="alert" role="note">
+          <p>
+            Clinical metadata approval required (C2-T3, A1-D07): entering or
+            changing specimen type, preparation instructions, reference
+            range, or critical threshold requires the
+            enable_clinical_metadata permission and an approval record
+            (source, approver role, effective dates) for each changed field.
+            {!canEnableClinicalMetadata
+              ? ' Your account does not hold enable_clinical_metadata, so the server will reject these changes.'
+              : ''}
+          </p>
+          {changedGatedFields.map((field) => (
+            <ClinicalMetadataApprovalFields
+              key={field}
+              idPrefix={`${idPrefix}-approval-${field}`}
+              field={field}
+              values={approvals[field]}
+              onChange={(values) =>
+                setApprovals((prev) => ({ ...prev, [field]: values }))
+              }
+              errors={errors}
+              errorKeyPrefix={`clinical_metadata_approvals.${field}`}
+            />
+          ))}
+        </div>
+      ) : null}
       <div className="field-row">
         <div className="field">
           <label htmlFor={`${idPrefix}-price`}>

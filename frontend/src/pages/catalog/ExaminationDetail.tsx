@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
+  approveExaminationClinicalMetadata,
   deactivateExamination,
   getExamination,
   reactivateExamination,
@@ -8,11 +9,16 @@ import {
   updateExamination,
 } from '../../api/catalog';
 import { getErrorMessage, getErrorStatus } from '../../api/errors';
-import type { Examination } from '../../api/types';
+import type {
+  ClinicalMetadataStatus,
+  Examination,
+  GatedClinicalField,
+} from '../../api/types';
 import ExaminationForm from './ExaminationForm';
 import PriceHistory from './PriceHistory';
 import RecordPriceForm from './RecordPriceForm';
 import ToggleActiveControl from './ToggleActiveControl';
+import ApproveClinicalMetadataForm from './ApproveClinicalMetadataForm';
 import {
   currentPriceDisplay,
   examinationOrderableReason,
@@ -24,12 +30,34 @@ import { OrderableBadge } from './catalog-shared';
 interface ExaminationDetailProps {
   examinationId: number;
   canManage: boolean;
+  canEnableClinicalMetadata: boolean;
   onClose: () => void;
+}
+
+const GATED_FIELD_LABELS: Record<GatedClinicalField, string> = {
+  specimen_type: 'Specimen type',
+  preparation_instructions: 'Preparation instructions',
+  reference_range: 'Reference range',
+  critical_threshold: 'Critical threshold',
+};
+
+function clinicalStatusLabel(status: ClinicalMetadataStatus): string {
+  switch (status) {
+    case 'approved':
+      return 'Approved';
+    case 'pending_review':
+      return 'Pending review — not yet approved';
+    case 'approval_expired':
+      return 'Approval expired or not yet effective';
+    default:
+      return 'Not recorded';
+  }
 }
 
 export default function ExaminationDetail({
   examinationId,
   canManage,
+  canEnableClinicalMetadata,
   onClose,
 }: ExaminationDetailProps) {
   const [editing, setEditing] = useState(false);
@@ -103,11 +131,20 @@ export default function ExaminationDetail({
         ) : null}
         <div>
           <dt>Specimen type</dt>
-          <dd>{exam.specimen_type ?? '—'}</dd>
+          <dd>
+            {exam.specimen_type ?? '—'} (
+            {clinicalStatusLabel(exam.clinical_metadata_status.specimen_type)})
+          </dd>
         </div>
         <div>
           <dt>Preparation instructions</dt>
-          <dd>{exam.preparation_instructions ?? '—'}</dd>
+          <dd>
+            {exam.preparation_instructions ?? '—'} (
+            {clinicalStatusLabel(
+              exam.clinical_metadata_status.preparation_instructions,
+            )}
+            )
+          </dd>
         </div>
         <div>
           <dt>Unit</dt>
@@ -124,22 +161,58 @@ export default function ExaminationDetail({
       </dl>
 
       <div className="alert" role="note">
-        <h4>Result metadata — pending approval</h4>
+        <h4>Clinical metadata approval status (C2-T3, A1-D07)</h4>
         <dl className="summary-grid summary-grid--compact">
-          <div>
-            <dt>Reference range</dt>
-            <dd>{exam.reference_range ?? 'Not recorded'}</dd>
-          </div>
-          <div>
-            <dt>Critical threshold</dt>
-            <dd>{exam.critical_threshold ?? 'Not recorded'}</dd>
-          </div>
+          {(Object.keys(GATED_FIELD_LABELS) as GatedClinicalField[]).map(
+            (field) => (
+              <div key={field}>
+                <dt>{GATED_FIELD_LABELS[field]}</dt>
+                <dd>
+                  {exam[field] ?? 'Not recorded'} —{' '}
+                  {clinicalStatusLabel(exam.clinical_metadata_status[field])}
+                </dd>
+              </div>
+            ),
+          )}
         </dl>
         <p>
-          Approved clinical values are pending laboratory-lead approval (C2-T3).
-          These values are shown read-only and cannot be entered or edited here
-          until that approval is recorded.
+          Each value above requires an approval record (source, approver,
+          effective dates) before it is treated as approved. Values entered
+          before this gate remain readable as pending review until approved.
         </p>
+        {exam.clinical_metadata_approvals &&
+        exam.clinical_metadata_approvals.length > 0 ? (
+          <>
+            <h5>Approval history</h5>
+            <table>
+              <caption>
+                Clinical metadata approvals for examination {exam.code}
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Field</th>
+                  <th scope="col">Source</th>
+                  <th scope="col">Recorded by</th>
+                  <th scope="col">Approver role</th>
+                  <th scope="col">Effective from</th>
+                  <th scope="col">Effective to</th>
+                </tr>
+              </thead>
+              <tbody>
+                {exam.clinical_metadata_approvals.map((approval) => (
+                  <tr key={approval.id}>
+                    <td>{GATED_FIELD_LABELS[approval.field_name]}</td>
+                    <td>{approval.source}</td>
+                    <td>{approval.approver_name ?? `User #${approval.approver_id ?? '—'}`}</td>
+                    <td>{approval.approver_role_label}</td>
+                    <td>{formatDateTime(approval.effective_from)}</td>
+                    <td>{formatDateTime(approval.effective_to)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        ) : null}
       </div>
 
       <h4>Price history</h4>
@@ -161,12 +234,27 @@ export default function ExaminationDetail({
             onSuccessMessage={`New price recorded for ${exam.code}.`}
           />
 
+          {canEnableClinicalMetadata ? (
+            <ApproveClinicalMetadataForm
+              examination={exam}
+              onSubmit={(payload) =>
+                approveExaminationClinicalMetadata(exam.id, payload)
+              }
+            />
+          ) : (
+            <p className="muted">
+              Approving clinical metadata requires the
+              enable_clinical_metadata permission.
+            </p>
+          )}
+
           {editing ? (
             <div>
               <h4>Edit examination</h4>
               <ExaminationForm
                 idPrefix={`exam-edit-${exam.id}`}
                 examination={exam}
+                canEnableClinicalMetadata={canEnableClinicalMetadata}
                 onSubmit={(payload) => updateExamination(exam.id, payload)}
                 onDone={() => setEditing(false)}
               />

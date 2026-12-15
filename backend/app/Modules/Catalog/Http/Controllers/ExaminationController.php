@@ -3,6 +3,7 @@
 namespace App\Modules\Catalog\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Catalog\Http\Requests\ApproveClinicalMetadataRequest;
 use App\Modules\Catalog\Http\Requests\RecordExaminationPriceRequest;
 use App\Modules\Catalog\Http\Requests\StoreExaminationRequest;
 use App\Modules\Catalog\Http\Requests\UpdateExaminationRequest;
@@ -89,6 +90,34 @@ class ExaminationController extends Controller
 
         return response()->json([
             'price_record' => new PriceRecordResource($record),
+        ], 201);
+    }
+
+    /**
+     * Approve the examination's current value for one gated
+     * clinical metadata field (C2-T3, A1-D07). Returns the updated
+     * examination with its approval history.
+     */
+    public function approveClinicalMetadata(ApproveClinicalMetadataRequest $request, Examination $examination): JsonResponse
+    {
+        $validated = $request->validated();
+
+        $this->service->approveClinicalMetadata(
+            $request->user(),
+            $examination,
+            $validated['field'],
+            [
+                'source' => $validated['source'],
+                'approver_role_label' => $validated['approver_role_label'],
+                'effective_from' => $validated['effective_from'],
+                'effective_to' => $validated['effective_to'] ?? null,
+            ],
+        );
+
+        $examination = $this->service->findExamination($request->user(), $examination);
+
+        return response()->json([
+            'examination' => new ExaminationResource($examination),
         ], 201);
     }
 

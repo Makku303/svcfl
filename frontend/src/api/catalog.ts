@@ -1,5 +1,6 @@
 import { api } from './client';
 import type {
+  ApproveClinicalMetadataPayload,
   CatalogPackage,
   CreateExaminationPayload,
   CreatePackagePayload,
@@ -78,6 +79,17 @@ export async function recordExaminationPrice(
     payload,
   );
   return data.price_record;
+}
+
+export async function approveExaminationClinicalMetadata(
+  id: number,
+  payload: ApproveClinicalMetadataPayload,
+): Promise<Examination> {
+  const { data } = await api.post<ExaminationResponse>(
+    `/catalog/examinations/${id}/clinical-metadata-approvals`,
+    payload,
+  );
+  return data.examination;
 }
 
 export async function deactivateExamination(id: number): Promise<Examination> {

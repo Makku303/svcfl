@@ -27,6 +27,10 @@ function matchesSearch(code: string, name: string, query: string): boolean {
 export default function CatalogPage() {
   const { user } = useAuth();
   const canManage = hasPermission(user, 'manage_catalog');
+  const canEnableClinicalMetadata = hasPermission(
+    user,
+    'enable_clinical_metadata',
+  );
 
   const [examSearch, setExamSearch] = useState('');
   const [pkgSearch, setPkgSearch] = useState('');
@@ -133,6 +137,7 @@ export default function CatalogPage() {
             <h3>Create examination</h3>
             <ExaminationForm
               idPrefix="exam-create"
+              canEnableClinicalMetadata={canEnableClinicalMetadata}
               onSubmit={(payload) =>
                 createExamination(payload as CreateExaminationPayload)
               }
@@ -204,6 +209,7 @@ export default function CatalogPage() {
             <ExaminationDetail
               examinationId={selectedExamId}
               canManage={canManage}
+              canEnableClinicalMetadata={canEnableClinicalMetadata}
               onClose={() => setSelectedExamId(null)}
             />
           </div>

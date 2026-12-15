@@ -101,6 +101,39 @@ export interface PriceRecord {
   recorded_by: number | null;
 }
 
+// Clinical metadata approval gate (C2-T3, A1-D07): the four gated
+// fields and their per-field approval status.
+export type GatedClinicalField =
+  | 'specimen_type'
+  | 'preparation_instructions'
+  | 'reference_range'
+  | 'critical_threshold';
+
+export type ClinicalMetadataStatus =
+  | 'not_recorded'
+  | 'pending_review'
+  | 'approved'
+  | 'approval_expired';
+
+export interface ClinicalMetadataApproval {
+  id: number;
+  field_name: GatedClinicalField;
+  source: string;
+  approver_id: number | null;
+  approver_name: string | null;
+  approver_role_label: string;
+  effective_from: string | null;
+  effective_to: string | null;
+  created_at: string | null;
+}
+
+export interface ClinicalMetadataApprovalDetails {
+  source: string;
+  approver_role_label: string;
+  effective_from: string | null;
+  effective_to?: string | null;
+}
+
 export interface Examination {
   id: number;
   code: string;
@@ -114,10 +147,12 @@ export interface Examination {
   unit: string | null;
   reference_range: string | null;
   critical_threshold: string | null;
+  clinical_metadata_status: Record<GatedClinicalField, ClinicalMetadataStatus>;
   is_active: boolean;
   created_at: string | null;
   updated_at: string | null;
   price_records?: PriceRecord[];
+  clinical_metadata_approvals?: ClinicalMetadataApproval[];
 }
 
 export interface PackageComponent {
@@ -168,6 +203,11 @@ export interface CreateExaminationPayload {
   unit?: string | null;
   is_active?: boolean;
   effective_from?: string | null;
+  reference_range?: string | null;
+  critical_threshold?: string | null;
+  clinical_metadata_approvals?: Partial<
+    Record<GatedClinicalField, ClinicalMetadataApprovalDetails>
+  >;
 }
 
 export interface UpdateExaminationPayload {
@@ -179,6 +219,15 @@ export interface UpdateExaminationPayload {
   unit_price?: string;
   unit?: string | null;
   is_active?: boolean;
+  reference_range?: string | null;
+  critical_threshold?: string | null;
+  clinical_metadata_approvals?: Partial<
+    Record<GatedClinicalField, ClinicalMetadataApprovalDetails>
+  >;
+}
+
+export interface ApproveClinicalMetadataPayload extends ClinicalMetadataApprovalDetails {
+  field: GatedClinicalField;
 }
 
 export interface RecordPricePayload {

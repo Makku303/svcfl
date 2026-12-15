@@ -68,6 +68,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/catalog/examinations/{examination}', [ExaminationController::class, 'show']);
         Route::put('/catalog/examinations/{examination}', [ExaminationController::class, 'update']);
         Route::post('/catalog/examinations/{examination}/prices', [ExaminationController::class, 'recordPrice']);
+        Route::post('/catalog/examinations/{examination}/clinical-metadata-approvals', [ExaminationController::class, 'approveClinicalMetadata']);
         Route::post('/catalog/examinations/{examination}/deactivate', [ExaminationController::class, 'deactivate']);
         Route::post('/catalog/examinations/{examination}/reactivate', [ExaminationController::class, 'reactivate']);
 

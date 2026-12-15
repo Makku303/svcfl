@@ -41,6 +41,18 @@ class ExaminationPolicy
         return $user->hasPermissionTo(PermissionName::ManageCatalog);
     }
 
+    /**
+     * Recording an approval for gated clinical metadata (C2-T3,
+     * A1-D07) requires the distinct enable_clinical_metadata
+     * permission (catalog_administrator, B1-T1 matrix): entering a
+     * clinical value and approving it are separate authorities, and
+     * manage_catalog alone never suffices to enable a value.
+     */
+    public function enableClinicalMetadata(User $user, Examination $examination): bool
+    {
+        return $user->hasPermissionTo(PermissionName::EnableClinicalMetadata);
+    }
+
     public function delete(User $user, Examination $examination): bool
     {
         return false;

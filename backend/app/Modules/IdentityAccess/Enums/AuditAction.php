@@ -74,6 +74,7 @@ enum AuditAction: string
     case ExaminationCreated = 'examination.created';
     case ExaminationUpdated = 'examination.updated';
     case ExaminationPriceRecorded = 'examination.price_recorded';
+    case ExaminationClinicalMetadataApproved = 'examination.clinical_metadata_approved';
     case ExaminationDeactivated = 'examination.deactivated';
     case ExaminationReactivated = 'examination.reactivated';
     case PackageCreated = 'package.created';

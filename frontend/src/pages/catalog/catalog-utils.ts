@@ -99,3 +99,18 @@ export function fieldError(
 ): string | undefined {
   return errors[key]?.[0];
 }
+
+/** Approval detail input values for one gated clinical field (C2-T3). */
+export interface ApprovalFieldValues {
+  source: string;
+  approverRoleLabel: string;
+  effectiveFrom: string;
+  effectiveTo: string;
+}
+
+export const emptyApprovalValues: ApprovalFieldValues = {
+  source: '',
+  approverRoleLabel: '',
+  effectiveFrom: '',
+  effectiveTo: '',
+};

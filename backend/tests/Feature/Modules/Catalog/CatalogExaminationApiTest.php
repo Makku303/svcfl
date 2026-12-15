@@ -43,8 +43,6 @@ class CatalogExaminationApiTest extends TestCase
                 'code' => 'CBC-001',
                 'name' => 'Complete Blood Count',
                 'description' => 'Full blood count panel',
-                'specimen_type' => 'blood',
-                'preparation_instructions' => 'No fasting required',
                 'unit_price' => '450.00',
                 'unit' => 'test',
             ])
@@ -202,16 +200,16 @@ class CatalogExaminationApiTest extends TestCase
         $this->actingAs($admin, 'web')
             ->putJson('/api/v1/catalog/examinations/'.$examination->id, [
                 'name' => 'New Name',
-                'preparation_instructions' => 'Fasting 8 hours',
+                'description' => 'Fasting 8 hours',
             ])
             ->assertOk()
             ->assertJsonPath('examination.name', 'New Name')
-            ->assertJsonPath('examination.preparation_instructions', 'Fasting 8 hours');
+            ->assertJsonPath('examination.description', 'Fasting 8 hours');
 
         $this->assertDatabaseHas('examinations', [
             'id' => $examination->id,
             'name' => 'New Name',
-            'preparation_instructions' => 'Fasting 8 hours',
+            'description' => 'Fasting 8 hours',
         ]);
         $this->assertNotNull(AuditEvent::query()
             ->where('action', AuditAction::ExaminationUpdated->value)

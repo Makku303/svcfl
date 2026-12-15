@@ -10,8 +10,9 @@ use Illuminate\Http\Resources\Json\JsonResource;
  *
  * Includes the current price (unit_price cache), the price
  * applicable now (price_at_now, resolved from effective-dated
- * records), orderability at now, and the full price history when
- * the relation is loaded.
+ * records), orderability at now, the per-field clinical metadata
+ * approval status (C2-T3, A1-D07), and the full price/approval
+ * history when the relations are loaded.
  */
 class ExaminationResource extends JsonResource
 {
@@ -38,6 +39,7 @@ class ExaminationResource extends JsonResource
             'unit' => $examination->unit,
             'reference_range' => $examination->reference_range,
             'critical_threshold' => $examination->critical_threshold,
+            'clinical_metadata_status' => $examination->clinicalMetadataStatus($now),
             'is_active' => (bool) $examination->is_active,
             'created_at' => $examination->created_at?->toISOString(),
             'updated_at' => $examination->updated_at?->toISOString(),
@@ -50,6 +52,23 @@ class ExaminationResource extends JsonResource
                         'effective_from' => $record->effective_from?->toISOString(),
                         'effective_to' => $record->effective_to?->toISOString(),
                         'recorded_by' => $record->recorded_by,
+                    ])
+                    ->values()
+                    ->all();
+            }),
+            'clinical_metadata_approvals' => $this->whenLoaded('clinicalMetadataApprovals', function () use ($examination) {
+                return $examination->clinicalMetadataApprovals
+                    ->sortBy('effective_from')
+                    ->map(fn ($approval) => [
+                        'id' => $approval->id,
+                        'field_name' => $approval->field_name,
+                        'source' => $approval->source,
+                        'approver_id' => $approval->approver_id,
+                        'approver_name' => $approval->approver?->name,
+                        'approver_role_label' => $approval->approver_role_label,
+                        'effective_from' => $approval->effective_from?->toISOString(),
+                        'effective_to' => $approval->effective_to?->toISOString(),
+                        'created_at' => $approval->created_at?->toISOString(),
                     ])
                     ->values()
                     ->all();

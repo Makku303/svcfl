@@ -10,8 +10,8 @@ use App\Modules\IdentityAccess\Events\StaffAccountDeactivated;
 use App\Modules\IdentityAccess\Events\StaffAccountReactivated;
 use App\Modules\IdentityAccess\Events\StaffAccountSuspended;
 use App\Modules\IdentityAccess\Events\StaffRoleChanged;
-use App\Modules\IdentityAccess\Models\AuditEvent;
 use App\Modules\IdentityAccess\Models\User;
+use App\Modules\IdentityAccess\Services\RecordAuditEventService;
 use Illuminate\Auth\Events\PasswordReset;
 
 /**
@@ -31,6 +31,10 @@ use Illuminate\Auth\Events\PasswordReset;
  */
 class RecordIdentityAccessAuditEvent
 {
+    public function __construct(
+        protected RecordAuditEventService $recorder,
+    ) {}
+
     public function handleStaffAccountCreated(StaffAccountCreated $event): void
     {
         $this->record($event->actor, $event->subject, AuditAction::StaffAccountCreated, [
@@ -100,33 +104,9 @@ class RecordIdentityAccessAuditEvent
      */
     protected function record(?User $actor, User $subject, AuditAction $action, ?array $details = null): void
     {
-        AuditEvent::query()->create([
-            'actor_id' => $actor?->id,
-            'action' => $action,
-            'entity_type' => User::class,
-            'entity_id' => $subject->id,
-            'subject_id' => $subject->id,
-            'details' => $details,
-            // Resolved at record time, not injected at construction: this
-            // subscriber is built once at boot, so an injected Request
-            // would be the boot-time (or a stale test) request and the
-            // recorded IP would be wrong or null. request() always
-            // reflects the current request; outside HTTP context
-            // (CLI/queue) it is the synthetic console request, whose IP
-            // is meaningless, so only record when a real HTTP request is
-            // being served. runningUnitTests() is excluded because
-            // PHPUnit also runs in console while serving test requests.
-            'ip_address' => $this->requestIp(),
-        ]);
-    }
-
-    protected function requestIp(): ?string
-    {
-        if (app()->runningInConsole() && ! app()->runningUnitTests()) {
-            return null;
-        }
-
-        return request()->ip();
+        // Delegates to the shared B3-T1 recorder, which resolves the
+        // request IP at record time (see RecordAuditEventService).
+        $this->recorder->record($actor, $action, $subject, $details, $subject);
     }
 
     /**

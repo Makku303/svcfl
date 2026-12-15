@@ -12,7 +12,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 use RuntimeException;
 
 /**
- * Append-only audit record for identity/access changes (B1-T3).
+ * Append-only audit record (B1-T3 identity/access; B3-T1 workflow changes).
  *
  * Immutability is enforced at the model boundary: updates and deletes
  * throw, so no application code path can silently alter history. The
@@ -20,10 +20,12 @@ use RuntimeException;
  * application role are a deployment control (see the B1-T3 document);
  * this model guard is the application-level enforcement.
  *
- * Details payloads are privacy-conscious by construction: the listener
- * records only non-sensitive before/after state (account status, role
- * names, and the administrator-supplied reason). Passwords, hashes,
- * tokens, and reset links are never written here.
+ * Details payloads are privacy-conscious by construction: writers
+ * record only non-sensitive before/after state (statuses, operational
+ * identifiers, amounts, and staff-supplied reasons). Passwords, hashes,
+ * tokens, reset links, patient demographics, and clinical result
+ * values are never written here; RecordAuditEventService rejects
+ * credential-shaped detail keys outright.
  */
 class AuditEvent extends Model
 {

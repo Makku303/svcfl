@@ -2,8 +2,10 @@
 
 namespace App\Modules\Visits\Services;
 
+use App\Modules\IdentityAccess\Enums\AuditAction;
 use App\Modules\IdentityAccess\Enums\PermissionName;
 use App\Modules\IdentityAccess\Models\User;
+use App\Modules\IdentityAccess\Services\RecordAuditEventService;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Shared\Exceptions\InvalidWorkflowTransitionException;
 use App\Modules\Visits\Enums\VisitStatus;
@@ -20,16 +22,32 @@ use Illuminate\Validation\ValidationException;
  * still-active orders in the same transaction. Invalid transitions throw
  * InvalidWorkflowTransitionException (HTTP 409), never a silent overwrite.
  * Check-in creation and visit-number generation are C1.
+ *
+ * Audit (B3-T1): each committed transition emits an append-only audit
+ * event inside the same transaction, including one event per order
+ * cancelled by the visit-cancellation cascade.
  */
 class ManageVisitWorkflowService
 {
+    public function __construct(
+        protected RecordAuditEventService $auditRecorder,
+    ) {}
+
     public function startProgress(User $actor, Visit $visit): Visit
     {
         $this->authorize($actor, PermissionName::CheckInVisits);
         $this->guardTransition($visit, VisitStatus::InProgress);
 
-        DB::transaction(function () use ($visit) {
+        $previousStatus = $visit->status;
+
+        DB::transaction(function () use ($actor, $visit, $previousStatus) {
             $visit->forceFill(['status' => VisitStatus::InProgress])->save();
+
+            $this->auditRecorder->record($actor, AuditAction::VisitStartedProgress, $visit, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => VisitStatus::InProgress->value,
+                'visit_number' => $visit->visit_number,
+            ]);
         });
 
         return $visit;
@@ -41,11 +59,19 @@ class ManageVisitWorkflowService
         $this->guardTransition($visit, VisitStatus::Completed);
         $this->guardAllOrdersTerminal($visit);
 
-        DB::transaction(function () use ($visit) {
+        $previousStatus = $visit->status;
+
+        DB::transaction(function () use ($actor, $visit, $previousStatus) {
             $visit->forceFill([
                 'status' => VisitStatus::Completed,
                 'completed_at' => now(),
             ])->save();
+
+            $this->auditRecorder->record($actor, AuditAction::VisitCompleted, $visit, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => VisitStatus::Completed->value,
+                'visit_number' => $visit->visit_number,
+            ]);
         });
 
         return $visit;
@@ -57,21 +83,44 @@ class ManageVisitWorkflowService
         $this->authorize($actor, PermissionName::CheckInVisits);
         $this->guardTransition($visit, VisitStatus::Cancelled);
 
-        DB::transaction(function () use ($visit, $reason) {
+        $previousStatus = $visit->status;
+
+        DB::transaction(function () use ($actor, $visit, $reason, $previousStatus) {
             $visit->forceFill([
                 'status' => VisitStatus::Cancelled,
                 'cancelled_at' => now(),
                 'cancellation_reason' => trim($reason),
             ])->save();
 
-            $visit->orders()
+            $this->auditRecorder->record($actor, AuditAction::VisitCancelled, $visit, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => VisitStatus::Cancelled->value,
+                'visit_number' => $visit->visit_number,
+                'reason' => trim($reason),
+            ]);
+
+            $cancelledOrders = $visit->orders()
                 ->whereNotIn('status', [OrderStatus::Completed->value, OrderStatus::Cancelled->value])
-                ->update([
-                    'status' => OrderStatus::Cancelled->value,
+                ->get();
+
+            foreach ($cancelledOrders as $order) {
+                $previousOrderStatus = $order->status;
+
+                $order->forceFill([
+                    'status' => OrderStatus::Cancelled,
                     'cancelled_at' => now(),
                     'cancellation_reason' => trim($reason),
-                    'updated_at' => now(),
+                ])->save();
+
+                $this->auditRecorder->record($actor, AuditAction::OrderCancelled, $order, [
+                    'previous_status' => $previousOrderStatus->value,
+                    'new_status' => OrderStatus::Cancelled->value,
+                    'order_number' => $order->order_number,
+                    'reason' => trim($reason),
+                    'caused_by_visit_cancellation' => true,
+                    'visit_id' => $visit->id,
                 ]);
+            }
         });
 
         return $visit;

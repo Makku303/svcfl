@@ -3,13 +3,15 @@
 namespace App\Modules\IdentityAccess\Enums;
 
 /**
- * Auditable identity/access actions (B1-T3).
+ * Auditable actions (B1-T3 identity/access; B3-T1 workflow changes).
  *
  * One case per domain event dispatched by ManageStaffAccountService,
  * plus the self-service password reset completed through the Laravel
- * password broker (Illuminate\Auth\Events\PasswordReset). Values are
- * persisted in audit_events.action and are the stable vocabulary the
- * auditor read endpoint filters on.
+ * password broker (Illuminate\Auth\Events\PasswordReset), plus one
+ * case per sensitive workflow transition emitted by the B2-T2
+ * workflow services (visits, orders, payments, specimens, results).
+ * Values are persisted in audit_events.action and are the stable
+ * vocabulary the auditor read endpoint filters on.
  */
 enum AuditAction: string
 {
@@ -21,6 +23,38 @@ enum AuditAction: string
     case StaffRoleChanged = 'staff_account.role_changed';
     case PasswordRecoveryInitiated = 'password_recovery.initiated';
     case PasswordReset = 'password_reset.completed';
+
+    // Visits (B3-T1)
+    case VisitStartedProgress = 'visit.started_progress';
+    case VisitCompleted = 'visit.completed';
+    case VisitCancelled = 'visit.cancelled';
+
+    // Orders and work items (B3-T1)
+    case OrderStartedProgress = 'order.started_progress';
+    case OrderCompleted = 'order.completed';
+    case OrderCancelled = 'order.cancelled';
+    case OrderedExaminationCancelled = 'ordered_examination.cancelled';
+    case OrderedExaminationStartedProgress = 'ordered_examination.started_progress';
+    case OrderedExaminationCompleted = 'ordered_examination.completed';
+
+    // Payments (B3-T1)
+    case PaymentReversed = 'payment.reversed';
+
+    // Specimens (B3-T1)
+    case SpecimenCollected = 'specimen.collected';
+    case SpecimenReceived = 'specimen.received';
+    case SpecimenStartedProcessing = 'specimen.started_processing';
+    case SpecimenCompleted = 'specimen.completed';
+    case SpecimenRejected = 'specimen.rejected';
+    case SpecimenRecollectionRequired = 'specimen.recollection_required';
+    case SpecimenRecollected = 'specimen.recollected';
+
+    // Results (B3-T1)
+    case ResultSubmittedForReview = 'result.submitted_for_review';
+    case ResultChangesRequested = 'result.changes_requested';
+    case ResultAuthorized = 'result.authorized';
+    case ResultReleased = 'result.released';
+    case ResultAmended = 'result.amended';
 
     /**
      * @return array<int, self>

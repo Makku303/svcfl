@@ -2,8 +2,10 @@
 
 namespace App\Modules\Orders\Services;
 
+use App\Modules\IdentityAccess\Enums\AuditAction;
 use App\Modules\IdentityAccess\Enums\PermissionName;
 use App\Modules\IdentityAccess\Models\User;
+use App\Modules\IdentityAccess\Services\RecordAuditEventService;
 use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderedExaminationStatus;
 use App\Modules\Orders\Models\Order;
@@ -21,16 +23,34 @@ use Illuminate\Validation\ValidationException;
  * still-pending work items in the same transaction; completion requires
  * every work item to be terminal. Order placement, package resolution,
  * and idempotency are C3; this service owns only state transitions.
+ *
+ * Audit (B3-T1): each committed transition emits an append-only audit
+ * event inside the same transaction, including one event per work item
+ * cancelled by the order-cancellation cascade. The progress helpers
+ * attribute their events to the specimen collector / result authorizer
+ * whose action caused them (passed by the calling service).
  */
 class ManageOrderWorkflowService
 {
+    public function __construct(
+        protected RecordAuditEventService $auditRecorder,
+    ) {}
+
     public function startProgress(User $actor, Order $order): Order
     {
         $this->authorize($actor, PermissionName::PlaceOrders);
         $this->guardTransition($order, OrderStatus::InProgress);
 
-        DB::transaction(function () use ($order) {
+        $previousStatus = $order->status;
+
+        DB::transaction(function () use ($actor, $order, $previousStatus) {
             $order->forceFill(['status' => OrderStatus::InProgress])->save();
+
+            $this->auditRecorder->record($actor, AuditAction::OrderStartedProgress, $order, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => OrderStatus::InProgress->value,
+                'order_number' => $order->order_number,
+            ]);
         });
 
         return $order;
@@ -42,8 +62,16 @@ class ManageOrderWorkflowService
         $this->guardTransition($order, OrderStatus::Completed);
         $this->guardAllWorkItemsTerminal($order);
 
-        DB::transaction(function () use ($order) {
+        $previousStatus = $order->status;
+
+        DB::transaction(function () use ($actor, $order, $previousStatus) {
             $order->forceFill(['status' => OrderStatus::Completed])->save();
+
+            $this->auditRecorder->record($actor, AuditAction::OrderCompleted, $order, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => OrderStatus::Completed->value,
+                'order_number' => $order->order_number,
+            ]);
         });
 
         return $order;
@@ -55,21 +83,41 @@ class ManageOrderWorkflowService
         $this->authorize($actor, PermissionName::CancelOrders);
         $this->guardTransition($order, OrderStatus::Cancelled);
 
-        DB::transaction(function () use ($order, $reason) {
+        $previousStatus = $order->status;
+
+        DB::transaction(function () use ($actor, $order, $reason, $previousStatus) {
             $order->forceFill([
                 'status' => OrderStatus::Cancelled,
                 'cancelled_at' => now(),
                 'cancellation_reason' => trim($reason),
             ])->save();
 
-            $order->orderedExaminations()
+            $this->auditRecorder->record($actor, AuditAction::OrderCancelled, $order, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => OrderStatus::Cancelled->value,
+                'order_number' => $order->order_number,
+                'reason' => trim($reason),
+            ]);
+
+            $cancelledWorkItems = $order->orderedExaminations()
                 ->where('status', OrderedExaminationStatus::Pending->value)
-                ->update([
-                    'status' => OrderedExaminationStatus::Cancelled->value,
+                ->get();
+
+            foreach ($cancelledWorkItems as $workItem) {
+                $workItem->forceFill([
+                    'status' => OrderedExaminationStatus::Cancelled,
                     'cancelled_at' => now(),
                     'cancellation_reason' => trim($reason),
-                    'updated_at' => now(),
+                ])->save();
+
+                $this->auditRecorder->record($actor, AuditAction::OrderedExaminationCancelled, $workItem, [
+                    'previous_status' => OrderedExaminationStatus::Pending->value,
+                    'new_status' => OrderedExaminationStatus::Cancelled->value,
+                    'reason' => trim($reason),
+                    'caused_by_order_cancellation' => true,
+                    'order_id' => $order->id,
                 ]);
+            }
         });
 
         return $order;
@@ -89,12 +137,21 @@ class ManageOrderWorkflowService
             );
         }
 
-        DB::transaction(function () use ($workItem, $reason) {
+        $previousStatus = $workItem->status;
+
+        DB::transaction(function () use ($actor, $workItem, $reason, $previousStatus) {
             $workItem->forceFill([
                 'status' => OrderedExaminationStatus::Cancelled,
                 'cancelled_at' => now(),
                 'cancellation_reason' => trim($reason),
             ])->save();
+
+            $this->auditRecorder->record($actor, AuditAction::OrderedExaminationCancelled, $workItem, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => OrderedExaminationStatus::Cancelled->value,
+                'reason' => trim($reason),
+                'order_id' => $workItem->order_id,
+            ]);
         });
 
         return $workItem;
@@ -103,15 +160,22 @@ class ManageOrderWorkflowService
     /**
      * Mark a work item in progress (called when its specimen is collected).
      * No-op when the work item is already in progress or terminal.
+     * The audit event is attributed to the causing actor (the collector).
      */
-    public function markWorkItemInProgress(OrderedExamination $workItem): OrderedExamination
+    public function markWorkItemInProgress(OrderedExamination $workItem, ?User $actor = null): OrderedExamination
     {
         if ($workItem->status !== OrderedExaminationStatus::Pending) {
             return $workItem;
         }
 
-        DB::transaction(function () use ($workItem) {
+        DB::transaction(function () use ($workItem, $actor) {
             $workItem->forceFill(['status' => OrderedExaminationStatus::InProgress])->save();
+
+            $this->auditRecorder->record($actor, AuditAction::OrderedExaminationStartedProgress, $workItem, [
+                'previous_status' => OrderedExaminationStatus::Pending->value,
+                'new_status' => OrderedExaminationStatus::InProgress->value,
+                'order_id' => $workItem->order_id,
+            ]);
         });
 
         return $workItem;
@@ -120,15 +184,24 @@ class ManageOrderWorkflowService
     /**
      * Mark a work item completed (called when its result is authorized).
      * No-op when the work item is already terminal.
+     * The audit event is attributed to the causing actor (the authorizer).
      */
-    public function markWorkItemCompleted(OrderedExamination $workItem): OrderedExamination
+    public function markWorkItemCompleted(OrderedExamination $workItem, ?User $actor = null): OrderedExamination
     {
         if ($workItem->status->isTerminal()) {
             return $workItem;
         }
 
-        DB::transaction(function () use ($workItem) {
+        $previousStatus = $workItem->status;
+
+        DB::transaction(function () use ($workItem, $actor, $previousStatus) {
             $workItem->forceFill(['status' => OrderedExaminationStatus::Completed])->save();
+
+            $this->auditRecorder->record($actor, AuditAction::OrderedExaminationCompleted, $workItem, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => OrderedExaminationStatus::Completed->value,
+                'order_id' => $workItem->order_id,
+            ]);
         });
 
         return $workItem;

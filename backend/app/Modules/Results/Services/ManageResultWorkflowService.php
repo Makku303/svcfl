@@ -2,8 +2,10 @@
 
 namespace App\Modules\Results\Services;
 
+use App\Modules\IdentityAccess\Enums\AuditAction;
 use App\Modules\IdentityAccess\Enums\PermissionName;
 use App\Modules\IdentityAccess\Models\User;
+use App\Modules\IdentityAccess\Services\RecordAuditEventService;
 use App\Modules\Orders\Services\ManageOrderWorkflowService;
 use App\Modules\Results\Enums\ResultStatus;
 use App\Modules\Results\Models\Result;
@@ -23,11 +25,18 @@ use Illuminate\Validation\ValidationException;
  * create a ResultRevision and move the result to amended, requiring
  * re-authorization before a new release (E4). Review criteria are
  * gated (A1-D06 checklist, E2); report snapshots and delivery are E3.
+ *
+ * Audit (B3-T1): each committed transition emits an append-only audit
+ * event inside the same transaction. Clinical result values are never
+ * written to the audit log — the amendment event records only that a
+ * revision was created (its identifier), the reason, and the status
+ * change; prior/replacement values stay in result_revisions.
  */
 class ManageResultWorkflowService
 {
     public function __construct(
         protected ManageOrderWorkflowService $orderWorkflow,
+        protected RecordAuditEventService $auditRecorder,
     ) {}
 
     public function submitForReview(User $actor, Result $result): Result
@@ -35,8 +44,15 @@ class ManageResultWorkflowService
         $this->authorizeActor($actor, PermissionName::EnterResults);
         $this->guardTransition($result, ResultStatus::Entered);
 
-        DB::transaction(function () use ($result) {
+        $previousStatus = $result->status;
+
+        DB::transaction(function () use ($actor, $result, $previousStatus) {
             $result->forceFill(['status' => ResultStatus::Entered])->save();
+
+            $this->auditRecorder->record($actor, AuditAction::ResultSubmittedForReview, $result, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => ResultStatus::Entered->value,
+            ]);
         });
 
         return $result;
@@ -48,13 +64,21 @@ class ManageResultWorkflowService
         $this->authorizeActor($actor, PermissionName::ReviewResults);
         $this->guardTransition($result, ResultStatus::NeedsReview);
 
-        DB::transaction(function () use ($actor, $result, $reason) {
+        $previousStatus = $result->status;
+
+        DB::transaction(function () use ($actor, $result, $reason, $previousStatus) {
             $result->forceFill([
                 'status' => ResultStatus::NeedsReview,
                 'reviewed_at' => now(),
             ])->save();
 
             $this->recordReview($actor, $result, 'changes_requested', trim($reason));
+
+            $this->auditRecorder->record($actor, AuditAction::ResultChangesRequested, $result, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => ResultStatus::NeedsReview->value,
+                'reason' => trim($reason),
+            ]);
         });
 
         return $result;
@@ -67,7 +91,9 @@ class ManageResultWorkflowService
         $this->guardTransition($result, ResultStatus::Authorized);
         $this->guardComplete($result);
 
-        DB::transaction(function () use ($actor, $result) {
+        $previousStatus = $result->status;
+
+        DB::transaction(function () use ($actor, $result, $previousStatus) {
             $result->forceFill([
                 'status' => ResultStatus::Authorized,
                 'authorized_by' => $actor->id,
@@ -77,7 +103,12 @@ class ManageResultWorkflowService
 
             $this->recordReview($actor, $result, 'approved');
 
-            $this->orderWorkflow->markWorkItemCompleted($result->orderedExamination);
+            $this->auditRecorder->record($actor, AuditAction::ResultAuthorized, $result, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => ResultStatus::Authorized->value,
+            ]);
+
+            $this->orderWorkflow->markWorkItemCompleted($result->orderedExamination, $actor);
         });
 
         return $result;
@@ -88,11 +119,18 @@ class ManageResultWorkflowService
         $this->authorizeActor($actor, PermissionName::ReleaseResults);
         $this->guardTransition($result, ResultStatus::Released);
 
-        DB::transaction(function () use ($result) {
+        $previousStatus = $result->status;
+
+        DB::transaction(function () use ($actor, $result, $previousStatus) {
             $result->forceFill([
                 'status' => ResultStatus::Released,
                 'released_at' => now(),
             ])->save();
+
+            $this->auditRecorder->record($actor, AuditAction::ResultReleased, $result, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => ResultStatus::Released->value,
+            ]);
         });
 
         return $result;
@@ -104,8 +142,10 @@ class ManageResultWorkflowService
         $this->authorizeActor($actor, PermissionName::AmendResults);
         $this->guardTransition($result, ResultStatus::Amended);
 
-        DB::transaction(function () use ($actor, $result, $replacementValue, $reason) {
-            ResultRevision::query()->create([
+        $previousStatus = $result->status;
+
+        DB::transaction(function () use ($actor, $result, $replacementValue, $reason, $previousStatus) {
+            $revision = ResultRevision::query()->create([
                 'result_id' => $result->id,
                 'prior_value' => $result->value,
                 'replacement_value' => $replacementValue,
@@ -122,6 +162,13 @@ class ManageResultWorkflowService
                 'authorized_at' => null,
                 'released_at' => null,
             ])->save();
+
+            $this->auditRecorder->record($actor, AuditAction::ResultAmended, $result, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => ResultStatus::Amended->value,
+                'revision_id' => $revision->id,
+                'reason' => trim($reason),
+            ]);
         });
 
         return $result;

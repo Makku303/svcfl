@@ -2,8 +2,10 @@
 
 namespace App\Modules\Specimens\Services;
 
+use App\Modules\IdentityAccess\Enums\AuditAction;
 use App\Modules\IdentityAccess\Enums\PermissionName;
 use App\Modules\IdentityAccess\Models\User;
+use App\Modules\IdentityAccess\Services\RecordAuditEventService;
 use App\Modules\Orders\Services\ManageOrderWorkflowService;
 use App\Modules\Shared\Exceptions\InvalidWorkflowTransitionException;
 use App\Modules\Specimens\Enums\SpecimenStatus;
@@ -23,11 +25,18 @@ use Illuminate\Validation\ValidationException;
  * (A1-D05) and is not invented here. Recollection creates a new
  * specimen linked via replaces_specimen_id (A1-D05); label printing
  * and worklist UX are D1-D3.
+ *
+ * Audit (B3-T1): each committed transition emits an append-only audit
+ * event inside the same transaction, alongside the specimen_events
+ * history. Accession/barcode identifiers are operational identifiers
+ * (the barcode encodes no demographics, A1-D05), so they are recorded;
+ * no patient data is.
  */
 class ManageSpecimenWorkflowService
 {
     public function __construct(
         protected ManageOrderWorkflowService $orderWorkflow,
+        protected RecordAuditEventService $auditRecorder,
     ) {}
 
     public function collect(User $actor, Specimen $specimen): Specimen
@@ -35,7 +44,9 @@ class ManageSpecimenWorkflowService
         $this->authorize($actor, PermissionName::CollectSpecimens);
         $this->guardTransition($specimen, SpecimenStatus::Collected);
 
-        DB::transaction(function () use ($actor, $specimen) {
+        $previousStatus = $specimen->status;
+
+        DB::transaction(function () use ($actor, $specimen, $previousStatus) {
             $specimen->forceFill([
                 'status' => SpecimenStatus::Collected,
                 'collected_by' => $actor->id,
@@ -44,7 +55,14 @@ class ManageSpecimenWorkflowService
 
             $this->recordEvent($actor, $specimen, 'collected');
 
-            $this->orderWorkflow->markWorkItemInProgress($specimen->orderedExamination);
+            $this->auditRecorder->record($actor, AuditAction::SpecimenCollected, $specimen, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => SpecimenStatus::Collected->value,
+                'accession_number' => $specimen->accession_number,
+                'barcode_identifier' => $specimen->barcode_identifier,
+            ]);
+
+            $this->orderWorkflow->markWorkItemInProgress($specimen->orderedExamination, $actor);
         });
 
         return $specimen;
@@ -55,7 +73,9 @@ class ManageSpecimenWorkflowService
         $this->authorize($actor, PermissionName::ReceiveSpecimens);
         $this->guardTransition($specimen, SpecimenStatus::Received);
 
-        DB::transaction(function () use ($actor, $specimen) {
+        $previousStatus = $specimen->status;
+
+        DB::transaction(function () use ($actor, $specimen, $previousStatus) {
             $specimen->forceFill([
                 'status' => SpecimenStatus::Received,
                 'received_by' => $actor->id,
@@ -63,6 +83,13 @@ class ManageSpecimenWorkflowService
             ])->save();
 
             $this->recordEvent($actor, $specimen, 'received');
+
+            $this->auditRecorder->record($actor, AuditAction::SpecimenReceived, $specimen, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => SpecimenStatus::Received->value,
+                'accession_number' => $specimen->accession_number,
+                'barcode_identifier' => $specimen->barcode_identifier,
+            ]);
         });
 
         return $specimen;
@@ -73,10 +100,18 @@ class ManageSpecimenWorkflowService
         $this->authorize($actor, PermissionName::ReceiveSpecimens);
         $this->guardTransition($specimen, SpecimenStatus::InProcess);
 
-        DB::transaction(function () use ($actor, $specimen) {
+        $previousStatus = $specimen->status;
+
+        DB::transaction(function () use ($actor, $specimen, $previousStatus) {
             $specimen->forceFill(['status' => SpecimenStatus::InProcess])->save();
 
             $this->recordEvent($actor, $specimen, 'in_process');
+
+            $this->auditRecorder->record($actor, AuditAction::SpecimenStartedProcessing, $specimen, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => SpecimenStatus::InProcess->value,
+                'accession_number' => $specimen->accession_number,
+            ]);
         });
 
         return $specimen;
@@ -87,10 +122,18 @@ class ManageSpecimenWorkflowService
         $this->authorize($actor, PermissionName::ReceiveSpecimens);
         $this->guardTransition($specimen, SpecimenStatus::Completed);
 
-        DB::transaction(function () use ($actor, $specimen) {
+        $previousStatus = $specimen->status;
+
+        DB::transaction(function () use ($actor, $specimen, $previousStatus) {
             $specimen->forceFill(['status' => SpecimenStatus::Completed])->save();
 
             $this->recordEvent($actor, $specimen, 'completed');
+
+            $this->auditRecorder->record($actor, AuditAction::SpecimenCompleted, $specimen, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => SpecimenStatus::Completed->value,
+                'accession_number' => $specimen->accession_number,
+            ]);
         });
 
         return $specimen;
@@ -102,7 +145,9 @@ class ManageSpecimenWorkflowService
         $this->authorize($actor, PermissionName::RejectSpecimens);
         $this->guardTransition($specimen, SpecimenStatus::Rejected);
 
-        DB::transaction(function () use ($actor, $specimen, $reason) {
+        $previousStatus = $specimen->status;
+
+        DB::transaction(function () use ($actor, $specimen, $reason, $previousStatus) {
             $specimen->forceFill([
                 'status' => SpecimenStatus::Rejected,
                 'rejection_reason' => trim($reason),
@@ -110,6 +155,13 @@ class ManageSpecimenWorkflowService
             ])->save();
 
             $this->recordEvent($actor, $specimen, 'rejected', ['reason' => trim($reason)]);
+
+            $this->auditRecorder->record($actor, AuditAction::SpecimenRejected, $specimen, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => SpecimenStatus::Rejected->value,
+                'accession_number' => $specimen->accession_number,
+                'reason' => trim($reason),
+            ]);
         });
 
         return $specimen;
@@ -121,7 +173,9 @@ class ManageSpecimenWorkflowService
         $this->authorize($actor, PermissionName::RejectSpecimens);
         $this->guardTransition($specimen, SpecimenStatus::RecollectionRequired);
 
-        DB::transaction(function () use ($actor, $specimen, $reason) {
+        $previousStatus = $specimen->status;
+
+        DB::transaction(function () use ($actor, $specimen, $reason, $previousStatus) {
             $specimen->forceFill([
                 'status' => SpecimenStatus::RecollectionRequired,
                 'rejection_reason' => trim($reason),
@@ -129,6 +183,13 @@ class ManageSpecimenWorkflowService
             ])->save();
 
             $this->recordEvent($actor, $specimen, 'recollection_required', ['reason' => trim($reason)]);
+
+            $this->auditRecorder->record($actor, AuditAction::SpecimenRecollectionRequired, $specimen, [
+                'previous_status' => $previousStatus->value,
+                'new_status' => SpecimenStatus::RecollectionRequired->value,
+                'accession_number' => $specimen->accession_number,
+                'reason' => trim($reason),
+            ]);
         });
 
         return $specimen;
@@ -165,6 +226,13 @@ class ManageSpecimenWorkflowService
             ]);
 
             $this->recordEvent($actor, $recollection, 'recollection_created', [
+                'replaces_specimen_id' => $specimen->id,
+            ]);
+
+            $this->auditRecorder->record($actor, AuditAction::SpecimenRecollected, $recollection, [
+                'previous_status' => $specimen->status->value,
+                'new_status' => SpecimenStatus::AwaitingCollection->value,
+                'accession_number' => $recollection->accession_number,
                 'replaces_specimen_id' => $specimen->id,
             ]);
 

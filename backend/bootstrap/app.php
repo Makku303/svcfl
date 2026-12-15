@@ -2,6 +2,9 @@
 
 use App\Modules\IdentityAccess\Http\Middleware\EnsureActiveAccount;
 use App\Modules\Operations\Console\Commands\ImportLegacyRecordsCommand;
+use App\Modules\Operations\Console\Commands\LegacyCutoverCheckCommand;
+use App\Modules\Operations\Console\Commands\ReconcileLegacyImportCommand;
+use App\Modules\Operations\Console\Commands\RollbackLegacyImportCommand;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -21,6 +24,9 @@ return Application::configure(basePath: dirname(__DIR__))
         // (A2-T1 layout); Laravel's default discovery only scans
         // app/Console/Commands, so register them explicitly.
         ImportLegacyRecordsCommand::class,
+        ReconcileLegacyImportCommand::class,
+        RollbackLegacyImportCommand::class,
+        LegacyCutoverCheckCommand::class,
     ])
     ->withMiddleware(function (Middleware $middleware) {
         // Sanctum stateful mode (B1-T2): SPA requests from stateful

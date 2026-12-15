@@ -61,6 +61,15 @@ enum AuditAction: string
     // id and per-source counts only — never patient demographics.
     case LegacyImportCompleted = 'legacy_import.completed';
 
+    // Legacy reconciliation and cutover (B3-T3): one event per
+    // completed real reconciliation run, one per explicit sign-off of
+    // its listed exceptions, and one per guarded rollback execution.
+    // Details carry run ids, counts, and verdicts only — never patient
+    // demographics or clinical values.
+    case LegacyReconciliationCompleted = 'legacy_reconciliation.completed';
+    case LegacyReconciliationSignedOff = 'legacy_reconciliation.signed_off';
+    case LegacyImportRolledBack = 'legacy_import.rolled_back';
+
     /**
      * @return array<int, self>
      */

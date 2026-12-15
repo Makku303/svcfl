@@ -109,6 +109,26 @@ return [
             // 'trust_server_certificate' => env('DB_TRUST_SERVER_CERTIFICATE', 'false'),
         ],
 
+        // Legacy source database (B3-T2): read-only input for the
+        // legacy:import command. The importer only SELECTs from this
+        // connection; all writes go to the default connection. Point
+        // LEGACY_DB_CONNECTION at the legacy snapshot's database
+        // (sqlite file or mysql) — see .env.example.
+        'legacy' => [
+            'driver' => env('LEGACY_DB_CONNECTION', 'sqlite'),
+            'url' => env('LEGACY_DB_URL'),
+            'database' => env('LEGACY_DB_DATABASE', database_path('legacy.sqlite')),
+            'prefix' => '',
+            'foreign_key_constraints' => env('LEGACY_DB_FOREIGN_KEYS', true),
+            'host' => env('LEGACY_DB_HOST', '127.0.0.1'),
+            'port' => env('LEGACY_DB_PORT', '3306'),
+            'username' => env('LEGACY_DB_USERNAME', 'root'),
+            'password' => env('LEGACY_DB_PASSWORD', ''),
+            'charset' => env('LEGACY_DB_CHARSET', 'utf8mb4'),
+            'collation' => env('LEGACY_DB_COLLATION', 'utf8mb4_unicode_ci'),
+            'strict' => true,
+        ],
+
     ],
 
     /*

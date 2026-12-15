@@ -56,6 +56,11 @@ enum AuditAction: string
     case ResultReleased = 'result.released';
     case ResultAmended = 'result.amended';
 
+    // Legacy import (B3-T2): one event per completed real import run,
+    // attributed to the importing staff member. Details carry the run
+    // id and per-source counts only — never patient demographics.
+    case LegacyImportCompleted = 'legacy_import.completed';
+
     /**
      * @return array<int, self>
      */

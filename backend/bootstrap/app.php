@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\IdentityAccess\Http\Middleware\EnsureActiveAccount;
+use App\Modules\Operations\Console\Commands\ImportLegacyRecordsCommand;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -15,6 +16,12 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
     )
+    ->withCommands([
+        // Module commands live under app/Modules/<Module>/Console/Commands
+        // (A2-T1 layout); Laravel's default discovery only scans
+        // app/Console/Commands, so register them explicitly.
+        ImportLegacyRecordsCommand::class,
+    ])
     ->withMiddleware(function (Middleware $middleware) {
         // Sanctum stateful mode (B1-T2): SPA requests from stateful
         // domains authenticate via the session cookie and are protected

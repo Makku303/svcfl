@@ -3,6 +3,7 @@
 use App\Modules\IdentityAccess\Http\Controllers\AuditEventController;
 use App\Modules\IdentityAccess\Http\Controllers\AuthController;
 use App\Modules\IdentityAccess\Http\Controllers\StaffAccountController;
+use App\Modules\PatientRegistry\Http\Controllers\PatientController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
@@ -34,5 +35,14 @@ Route::prefix('v1')->group(function () {
 
         // Audit history (B1-T3): read-only, gated by view_audit_events.
         Route::get('/audit-events', [AuditEventController::class, 'index']);
+
+        // Patient registry (C1-T1, A1-D01): search by approved
+        // identifiers only, registration with duplicate-candidate
+        // review, and authorized merge (registration lead only).
+        // Authorization is enforced server-side by PatientPolicy via
+        // ManagePatientRegistryService.
+        Route::get('/patients/search', [PatientController::class, 'search']);
+        Route::post('/patients', [PatientController::class, 'store']);
+        Route::post('/patients/{patient}/merge', [PatientController::class, 'merge']);
     });
 });

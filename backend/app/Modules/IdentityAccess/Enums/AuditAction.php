@@ -56,6 +56,12 @@ enum AuditAction: string
     case ResultReleased = 'result.released';
     case ResultAmended = 'result.amended';
 
+    // Patients (C1-T1): registration and authorized duplicate merge.
+    // Details carry patient ids and the staff-supplied merge reason
+    // only — never demographics (A1-D01, A1-D10).
+    case PatientRegistered = 'patient.registered';
+    case PatientMerged = 'patient.merged';
+
     // Legacy import (B3-T2): one event per completed real import run,
     // attributed to the importing staff member. Details carry the run
     // id and per-source counts only — never patient demographics.

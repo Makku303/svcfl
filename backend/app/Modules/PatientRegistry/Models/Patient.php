@@ -6,6 +6,7 @@ use App\Modules\Visits\Models\Visit;
 use Database\Factories\PatientFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
@@ -31,6 +32,8 @@ class Patient extends Model
         'contact_phone',
         'email',
         'address',
+        'merged_into_patient_id',
+        'merged_at',
     ];
 
     protected static function newFactory(): PatientFactory
@@ -42,11 +45,37 @@ class Patient extends Model
     {
         return [
             'date_of_birth' => 'date',
+            'merged_at' => 'datetime',
         ];
     }
 
     public function visits(): HasMany
     {
         return $this->hasMany(Visit::class, 'patient_id');
+    }
+
+    /**
+     * Surviving patient this duplicate was merged into (C1-T1, A1-D01).
+     * Null while the record is active. The source row and its visits
+     * are preserved; this pointer is the resolution path.
+     */
+    public function mergedInto(): BelongsTo
+    {
+        return $this->belongsTo(Patient::class, 'merged_into_patient_id');
+    }
+
+    public function mergesAsSource(): HasMany
+    {
+        return $this->hasMany(PatientMerge::class, 'source_patient_id');
+    }
+
+    public function mergesAsTarget(): HasMany
+    {
+        return $this->hasMany(PatientMerge::class, 'target_patient_id');
+    }
+
+    public function isMerged(): bool
+    {
+        return $this->merged_into_patient_id !== null;
     }
 }

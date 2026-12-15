@@ -33,6 +33,9 @@ export function getErrorMessage(error: unknown): string {
     if (status === 401) {
       return 'Your email or password is incorrect, or your session has expired. Please sign in again.';
     }
+    if (status === 419) {
+      return 'Your session has expired. Please refresh the page and try again.';
+    }
     if (status === 403) {
       return data?.message ?? 'You are not authorized to perform this action.';
     }

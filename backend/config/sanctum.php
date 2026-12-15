@@ -20,7 +20,11 @@ return [
 
     'stateful' => explode(',', env('SANCTUM_STATEFUL_DOMAINS', sprintf(
         '%s%s',
-        'localhost,localhost:3000,127.0.0.1,127.0.0.1:8000,::1',
+        // 127.0.0.1:5173 is the Vite dev origin when the SPA is opened
+        // via http://127.0.0.1:5173 (the default VITE_API_BASE_URL host);
+        // without it Sanctum treats the SPA as cross-site and the
+        // session/CSRF middleware never runs, so login fails with 419.
+        'localhost,localhost:3000,localhost:5173,127.0.0.1,127.0.0.1:5173,127.0.0.1:8000,::1',
         Sanctum::currentApplicationUrlWithPort(),
         // Sanctum::currentRequestHost(),
     ))),

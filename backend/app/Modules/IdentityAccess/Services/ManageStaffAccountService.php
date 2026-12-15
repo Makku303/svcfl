@@ -19,6 +19,7 @@ use Illuminate\Contracts\Auth\CanResetPassword as CanResetPasswordContract;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -159,12 +160,28 @@ class ManageStaffAccountService
             ]);
         }
 
+        // 2026-12-15 standard (U5 addendum): reactivation forces a
+        // password reset. The previous credential is replaced with a
+        // random unusable hash and a broker reset link is sent, so the
+        // account cannot be used with the old password; the staff
+        // member sets a fresh password through the normal reset flow.
+        // The reset-link send happens inside the transaction so a
+        // failure rolls the reactivation back rather than leaving an
+        // active account with a dead credential and no recovery path.
         DB::transaction(function () use ($actor, $subject) {
             $subject->forceFill([
                 'account_status' => AccountStatus::Active,
                 'activated_at' => $subject->activated_at ?? now(),
                 'deactivated_at' => null,
+                'password' => Hash::make(Str::random(64)),
+                'remember_token' => Str::random(60),
             ])->save();
+
+            $subject->tokens()->delete();
+
+            if ($subject instanceof CanResetPasswordContract) {
+                Password::broker()->sendResetLink(['email' => $subject->email]);
+            }
 
             StaffAccountReactivated::dispatch($actor, $subject);
         });

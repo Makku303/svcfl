@@ -185,10 +185,10 @@ Manual smoke evidence: a throwaway legacy SQLite database seeded with representa
 ## 8. Unresolved decisions and residual risks
 
 - **Production legacy data shape**: this package was built and tested against the legacy *schema* with representative synthetic rows. Whether production legacy databases contain additional columns, larger volumes, or `results` rows is unknown until B3-T3 inventories the real source. The importer reads by column name and tolerates missing optional columns (split name/address), but a production dry run is the required first step before any real import.
-- **Historical intake closure**: migrated visits/orders start in `checked_in`/`placed` (§2.2). Whether B3-T3 should close historical records (e.g. `completed`) at cutover is a clinic/operations decision for B3-T3, recorded there — not assumed here.
+- **Historical intake closure**: migrated visits/orders start in `checked_in`/`placed` (§2.2). **Resolved 2026-12-15** (A1-D13 standard): historical migrated visits/orders are closed as `completed` at cutover as an administrative runbook action (B3-T3 §6) — the importer itself still infers no closure.
 - **Catalog pricing/metadata**: migrated catalog rows carry `0.00` prices and null clinical metadata. C2 (catalog administration) owns assigning approved prices/metadata before migrated examinations/packages are orderable in live workflows; until then they are import provenance, not sellable catalog entries. (They are created `is_active = true` so selections resolve; C2/B3-T3 may deactivate them.)
 - **Duplicate patients**: repeat legacy intakes for the same person become separate target patients (A1-D01: never auto-merge). Duplicate review/merge is C1; the import preserves source keys so reviewers can find candidate duplicates.
-- **Legacy `results` disposition**: §2.5 reports and does not import. If clinic stakeholders confirm historical results exist (in the legacy DB or elsewhere), importing them requires a separate, explicitly approved mapping (including reviewer/authorization provenance that legacy never recorded) — out of B3-T2 scope.
+- **Legacy `results` disposition**: §2.5 reports and does not import. **Resolved 2026-12-15** (A1-D13 standard): historical results found outside the legacy database are re-entered only through the authorized E1–E3 workflow or formally excluded by signed-off exception — never bulk-imported without provenance. Out of B3-T2 scope.
 - **Rollback rehearsal**: §5 defines the teardown path; rehearsing it against production-shaped data is B3-T3.
 
 ## Decision history

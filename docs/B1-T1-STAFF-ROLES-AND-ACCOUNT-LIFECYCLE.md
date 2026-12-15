@@ -135,6 +135,28 @@ Controllers/routes are intentionally absent (B1-T2 wires HTTP and maps `Authoriz
 
 These are recorded, not defaulted. Each names the accountable owner role, affected stories, and a target resolution point. The matrix is structured so resolving any of them is a matrix edit + reseed (or, for U5/U6/U15, a B1-T2 configuration decision; for U8/U12–U14, an operational procedure), not a schema redesign. U1–U7 were recorded by the security/authorization role; U8–U17 were added by the clinical workflow review (§9, 2026-12-11) and the target-resolution-point column was added at the same time.
 
+**Resolution (2026-12-15):** The project owner directed that all open decisions be resolved by applying global/recommended standards (see [A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md](./A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md), "Recommended standards applied"). U1–U17 are resolved as follows; where a standard needs code not yet built, the owning package and gate are named and current fail-closed behavior stands until it lands. U5/U6/U15 were already resolved 2026-12-14 in B1-T2 (see [B1-T2-AUTHENTICATION-AND-AUTHORIZATION.md](./B1-T2-AUTHENTICATION-AND-AUTHORIZATION.md) §6); U7 was resolved 2026-12-15 for C1; U11 was resolved 2026-12-15 in C2-T3.
+
+| ID | Resolution (recommended standard, approved 2026-12-15) | Owning package / gate |
+|---|---|---|
+| U1 | `amend_results` assigned to `result_authorizer`; entrant may never amend their own released result; amendment requires reason + re-authorization by a non-entrant (A1-D06 standard). Permission stays unassigned in code until the E4 matrix edit + reseed — fail-closed meanwhile. | E4 (E4-T1) |
+| U2 | Eligible authorizer = `authorize_results` holder (`result_authorizer`) who is not the entrant; no examination-type sub-scoping at launch. | E2 (E2-T1) |
+| U3 | Quarterly access review by administrator + auditor, evidenced in the audit log. | B1 operations; before production |
+| U4 | `registration_staff` may change/cancel orders before specimen collection only (reason + audit); after collection, registration_lead only. Matrix edit at C3. | C3 |
+| U5 | Resolved 2026-12-14 (B1-T2 maximum-security policy). Addendum 2026-12-15: **reactivation forces a password reset** — code change owned by B1 hardening (current `reactivate()` restores the previous password). | B1 hardening |
+| U6 | Resolved 2026-12-14 (30-minute session/token lifetime, B1-T2). | Done |
+| U7 | Resolved 2026-12-15 for C1 (system patient ID, visit number, exact name + DOB; see A1-D01). | Done (C1-T1) |
+| U8 | One primary role per account stands; multi-duty staff hold separate per-role accounts (`firstname.lastname.<role>`), never shared credentials; temporary cover = time-boxed second account approved by clinic operations. | B1 operations; before production |
+| U9 | Review criteria checklist per A1-D06 standard (value present/plausible, reference snapshot present or flagged, specimen state valid, no unresolved flags, decision + reason recorded). | E2 (E2-T1) |
+| U10 | `reverse_payments` covers reversals, refunds, and adjustments as new auditable transactions; no separate permission at launch. | C4 (C4-T1) |
+| U11 | Resolved 2026-12-15 in C2-T3 (see resolution row below). | Done |
+| U12 | Clinic operations requests, privacy owner approves, administrator provisions on that approval; evidence in audit reason. | B1 operations; before production provisioning |
+| U13 | `pending_activation` expires after 30 days unactivated; 90 days without sign-in flags for quarterly review, suspend if unconfirmed. | B1/F3 operations |
+| U14 | Sealed break-glass administrator credential, two-person rule (clinic operations + privacy owner); use audited, reviewed within 24 h, rotated after use. | B1/F3 operations; before production |
+| U15 | Resolved 2026-12-14 (self-service recovery added alongside administrator-initiated, B1-T2). | Done |
+| U16 | Minimum-necessary read visibility per role (see A1-T2 standards table). | D1/D3/E1/E3 |
+| U17 | Confirmed: `result_release_staff` records critical follow-up; 30-min/2-h escalation ladder per A1-D08 standard. | E4 (E4-T1) |
+
 | ID | Question | Why it matters | Decision owner (role) | Affected stories | Target resolution point |
 |---|---|---|---|---|---|
 | U1 | Which roles may **amend** released results (`amend_results`)? | A1-D06 requires a distinct amendment permission; the permission exists but is assigned to no role (fail-closed) until eligibility is decided. | Laboratory director / quality lead | E2, E3, E4 | Before E4 build (E4-T1); amendment stays fail-closed until then |
@@ -253,3 +275,4 @@ B1-T1 criteria (DEVELOPMENT_PLAN.md §5): *"Clinic-approved roles map to explici
 
 - **2026-12-11:** B1-T1 established. One-primary-role model; administrator without clinical/cashier permissions; 11 roles / 29 permissions as versioned enums persisted via seeder; account statuses `pending_activation`/`active`/`suspended`/`deactivated`; lifecycle service + `UserPolicy` with self-deactivation and last-administrator guards; domain events as the B1-T3 audit hook; Sanctum replaces JWT (package removal deferred); `amend_results` reserved pending U1. User model moved to `App\Modules\IdentityAccess\Models\User` per A2-T1 §6 path.
 - **2026-12-11:** Clinical workflow review (§9) recorded. §7 extended with target resolution points and U8–U17; U1 affected stories corrected to E2/E3/E4 with E4-T1 resolution point; status-line policy list corrected to include A1-D05. No code changed by this review.
+- **2026-12-15:** U1–U17 resolved by recommended standards per owner direction (see §7 resolution table and the A1-T2 register). No code changed by this entry; matrix/code follow-ups are owned by C3 (U4), C4 (U10), E2 (U2/U9), E4 (U1/U17), and B1 hardening (U5 reactivation reset).

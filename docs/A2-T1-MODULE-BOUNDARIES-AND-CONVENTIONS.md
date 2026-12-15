@@ -4,7 +4,7 @@
 
 This document is the canonical record for work package **A2-T1: Define module boundaries and engineering conventions** (see [DEVELOPMENT_PLAN.md](./DEVELOPMENT_PLAN.md), section 5, Epic A, and section 4, story A2). It defines domain ownership, Laravel application boundaries, naming conventions, and change-coordination rules for the target modular monolith described in [ARCHITECTURE.md](./ARCHITECTURE.md).
 
-Accountable role for this package: **Lead / architecture agent** (see [MULTI_AGENT_SKILLS.md](./MULTI_AGENT_SKILLS.md)). This document assigns engineering ownership and responsibilities only. It does not approve clinic policy: gated values in [A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md](./A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md) (for example A1-D01 identifier list, A1-D05 rejection-reason list, A1-D06 review criteria, A1-D07 reference intervals and critical thresholds, A1-D08 escalation steps, A1-D10 retention periods, A1-D11 volumes/targets) remain gated and must not be invented in implementation. Where a module's responsibilities touch a gated value, this document names the owning service/policy surface and the gating decision; it does not supply the value.
+Accountable role for this package: **Lead / architecture agent** (see [MULTI_AGENT_SKILLS.md](./MULTI_AGENT_SKILLS.md)). This document assigns engineering ownership and responsibilities only. It does not approve clinic policy: values in [A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md](./A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md) (A1-D01 identifier list, A1-D05 rejection-reason list, A1-D06 review criteria, A1-D08 escalation steps, A1-D10 retention periods, A1-D11 volumes/targets) were resolved to recommended standards on 2026-12-15; only actual clinical values (A1-D07 reference intervals and critical thresholds) remain gated on laboratory-lead supply and must not be invented in implementation. Where a module's responsibilities touch a gated value, this document names the owning service/policy surface and the gating decision; it does not supply the value.
 
 Scope boundary: CI, environment, secrets, and deployment checks are **A2-T2** and are out of scope here. No feature behavior is implemented by this package; the only code change is aligning the existing empty Patient skeleton to the layout defined below.
 
@@ -195,14 +195,14 @@ Legacy directories emptied by the move (`app/Http/Controllers/Modules/`, `app/Ht
 
 - **Who must agree:** any change to a shared entity/model, a workflow state or transition, an authorization rule (policy/permission), or a service/job/event interface requires agreement from the **Lead/architecture role** and from every affected module's accountable engineering role (section 2) **before** parallel implementation starts. The initiating module does not unilaterally change a shared contract.
 - **Where decisions are recorded:**
-  - Clinic policy and service decisions (values, thresholds, retention, authorization rules): [A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md](./A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md). Gated values there remain gated; this document invents none.
+  - Clinic policy and service decisions (values, thresholds, retention, authorization rules): [A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md](./A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md). Only A1-D07 clinical values remain gated there; this document invents none.
   - Engineering conventions (module boundaries, naming, layout, cross-module rules): this document. Amend it with a dated entry rather than silently replacing a convention.
   - Module-specific implementation decisions: recorded by the owning package in its work-package record, referencing this document and the A1-T2 register where policy is involved.
 - **Coordination notes surfaced by A2-T1 (not decided here):**
   - Security/authorization (B1): single authentication mechanism (Sanctum vs. JWT), `User` relocation to IdentityAccess, and the role/permission matrix.
   - Data-model (B2): Patient factory definition, normalized entity migrations, and final state lists (B2-T2, per A1-D03).
   - QA/test (A2-T2/C1): CI/test gates are A2-T2 scope; real PatientRegistry tests replace the placeholder at the target test location in C1.
-  - Clinical workflow reviewer / clinic stakeholders: all gated A1-T2 values listed in "Status and use" above.
+  - Clinical workflow reviewer / clinic stakeholders: A1-D07 clinical values (gated) and pre-production confirmation of the provisional A1-D10/A1-D11/A1-D12 standards.
 
 ## 8. Acceptance-criteria verification
 

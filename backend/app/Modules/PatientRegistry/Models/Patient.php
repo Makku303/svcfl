@@ -2,6 +2,7 @@
 
 namespace App\Modules\PatientRegistry\Models;
 
+use App\Modules\IdentityAccess\Models\User;
 use App\Modules\Visits\Models\Visit;
 use Database\Factories\PatientFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -32,6 +33,8 @@ class Patient extends Model
         'contact_phone',
         'email',
         'address',
+        'registration_idempotency_key',
+        'registered_by',
         'merged_into_patient_id',
         'merged_at',
     ];
@@ -52,6 +55,16 @@ class Patient extends Model
     public function visits(): HasMany
     {
         return $this->hasMany(Visit::class, 'patient_id');
+    }
+
+    /**
+     * Staff member who registered this record (registration
+     * idempotency, 2026-12-15 standard). Null for factory-created
+     * and legacy-imported patients.
+     */
+    public function registeredBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'registered_by');
     }
 
     /**

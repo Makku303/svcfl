@@ -99,6 +99,8 @@ Reviewed from the clinical workflow reviewer role. The machines above implement 
 | 5 | Who may amend released results (the `amend_results` permission is deliberately unassigned, fail-closed). | Amendment authority and separation of duties (E4). | Laboratory director / quality lead (A1-D06) |
 | 6 | Whether `needs_review` should also be reachable from `authorized` (post-authorization query before release). | Reviewer query handling between authorization and release (E2/E3). | Laboratory director (A1-D06) |
 
+**Resolutions (2026-12-15, recommended standards; see [A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md](./A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md)):** #1 keep `in_progress` at visit/order/work-item level (already implemented). #2 a `recollection_required` specimen must not be processed — only `rejected` is reachable, then a new linked specimen is recollected (already implemented). #3 coded rejection-reason list approved in A1-D05 (`insufficient_quantity`, `hemolyzed`, `clotted`, `wrong_container`, `mislabeled_or_unlabeled`, `contaminated`, `expired_or_improper_transport`, `patient_mismatch`, `other` + detail); D2 validates the code. #4/#5 per the A1-D06 standard (authorizer = permission holder, non-entrant; review checklist; amendment by `result_authorizer`, never self-amendment). #6 `needs_review` stays reachable only from `entered`; post-authorization corrections go through amendment. No state-machine change is required by these resolutions.
+
 ## 5. Deliberately deferred
 
 | Concern | Owning package |

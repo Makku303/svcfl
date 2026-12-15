@@ -16,8 +16,9 @@ use InvalidArgumentException;
  * replaces the legacy paths:
  *
  * 1. Reconciliation: the latest completed reconciliation run is
- *    `reconciled`, or `exceptions_pending_sign_off` with an explicit
- *    sign-off recorded (A1-D13).
+ *    `reconciled`, or `exceptions_pending_sign_off` with dual
+ *    sign-off recorded (two distinct accountable staff members,
+ *    2026-12-15 standard, A1-D13).
  * 2. No pending import exceptions remain unsigned-off.
  * 3. No legacy-sourced result bypasses review/authorization: every
  *    result whose entry_source marks it legacy must be authorized by
@@ -108,7 +109,7 @@ class LegacyCutoverCheckService
             ];
         }
 
-        $signedOff = $run->signed_off_by !== null;
+        $signedOff = $run->hasDualSignOff();
 
         $passed = $run->verdict === ReconcileLegacyImportService::VERDICT_RECONCILED
             || ($run->verdict === ReconcileLegacyImportService::VERDICT_EXCEPTIONS_PENDING && $signedOff);
@@ -141,6 +142,7 @@ class LegacyCutoverCheckService
         $signedOff = LegacyReconciliationRun::query()
             ->where('status', 'completed')
             ->whereNotNull('signed_off_by')
+            ->whereNotNull('second_signed_off_by')
             ->exists();
 
         return [

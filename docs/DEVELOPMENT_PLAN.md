@@ -577,3 +577,5 @@ Role names and skill expectations are defined in [MULTI_AGENT_SKILLS.md](./MULTI
 ## 8. Open decisions and owners
 
 The [A1-T2 policy and service decision register](./A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md) is the canonical record of each decision, its status, accountable owner role, affected stories, and approval evidence. An affected story is not ready while any release-blocking decision remains unresolved. Every unresolved decision must retain an accountable owner; do not infer clinic policy from the target architecture.
+
+**Update (2026-12-15):** All release-blocking decisions A1-D01–A1-D14 are approved (2026-12-11), and every previously gated value was resolved to a recommended standard on 2026-12-15 (see the register's "Recommended standards applied"). The only values still gated are actual per-examination clinical values (reference intervals, critical thresholds) under A1-D07, supplied by the laboratory lead through the C2-T3 gate; provisional legal/operational defaults (retention, volumes, hosting) must be confirmed by their accountable owners before production.

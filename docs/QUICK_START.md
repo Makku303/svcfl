@@ -18,7 +18,6 @@ Set-Location .\backend
 composer install
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 php artisan key:generate
-php artisan jwt:secret
 php artisan migrate
 ```
 

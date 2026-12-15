@@ -56,4 +56,4 @@ Full backend suite: **262 passed (1227 assertions)**.
 - **C1-T2** (visit creation, visit-number generation, check-in UX) is a separate work package; this package only reads visits for the visit-number search mode.
 - **C1-T3** (privacy/edge-case verification by security + QA) remains separate; the tests above cover C1-T1's own criteria, not the full C1-T3 matrix (e.g. visit-number collisions belong to C1-T2).
 - No frontend screen is included: the plan assigns check-in/visit-summary screens to C1-T2 (frontend/workflow UX). The API returns minimized candidates ready for that UI.
-- Search audit: A1-D01 requires auditable merge/review; routine searches are not individually audit-logged (consistent with B3-T1's sensitive-change scope). If the privacy owner requires per-search audit, that is a recorded follow-up, not assumed here.
+- Search audit: A1-D01 requires auditable merge/review; routine searches are not individually audit-logged (consistent with B3-T1's sensitive-change scope). **Resolved 2026-12-15** (recommended standard): routine searches stay unlogged; registration, merge, and check-in remain audited. Revisit only on privacy-owner direction.

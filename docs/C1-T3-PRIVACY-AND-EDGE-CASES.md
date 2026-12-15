@@ -29,8 +29,8 @@ Full backend suite: **306 passed (1501 assertions)** — up from 277 at C1-T2, n
 
 ## Out of scope / outstanding
 
-- **Per-search audit logging** remains a policy decision for the clinic operations / privacy owner (A1-D01 requires auditable merge/review; routine searches are not individually audit-logged, consistent with B3-T1's sensitive-change scope). Not implemented here.
-- **Registration idempotency** (duplicate-submission protection for `POST /patients`) is recorded above as a gap for a future workflow-backend package; current behavior is safe (candidates surfaced, never auto-merged) but not deduplicated.
+- **Per-search audit logging**: **resolved 2026-12-15** (recommended standard) — routine searches are not individually audit-logged (A1-D01 requires auditable merge/review; consistent with B3-T1's sensitive-change scope). Registration, merge, and check-in remain audited.
+- **Registration idempotency** (duplicate-submission protection for `POST /patients`): **resolved and implemented 2026-12-15** (recommended standard) — optional `idempotency_key` (same pattern as visit check-in); replay with same key + actor + payload returns the original record (no duplicate row or audit event), reuse by a different actor or with a different payload conflicts (409). Without a key, behavior is unchanged. See `ManagePatientRegistryService::register()` and `PatientRegistrationTest`.
 - **True multi-process concurrency** on visit-number allocation remains covered by construction (row locks + unique constraint + bounded retry) and sequential/gap tests, not a parallel-load test — unchanged from C1-T2.
-- **Retention periods** (A1-D10) remain gated on verified local requirements from the privacy/compliance owner; no period is assumed or claimed here.
+- **Retention periods** (A1-D10): provisional standard approved 2026-12-15 — 10 years for patient/visit/order/specimen/result/payment records and audit events (no deletion job until the privacy/compliance owner confirms against local requirements before production; no compliance claim).
 - Ordering (C3) is the next step after check-in; this package adds no order/payment surface.

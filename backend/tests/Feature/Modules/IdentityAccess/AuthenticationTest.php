@@ -3,6 +3,8 @@
 namespace Tests\Feature\Modules\IdentityAccess;
 
 use App\Modules\IdentityAccess\Enums\AccountStatus;
+use App\Modules\IdentityAccess\Enums\AuditAction;
+use App\Modules\IdentityAccess\Models\AuditEvent;
 use App\Modules\IdentityAccess\Models\Role;
 use App\Modules\IdentityAccess\Models\User;
 use Database\Seeders\RolePermissionSeeder;
@@ -140,6 +142,72 @@ class AuthenticationTest extends TestCase
             ->assertForbidden();
 
         $this->assertGuest('web');
+    }
+
+    public function test_successful_login_and_logout_are_audited_without_credentials(): void
+    {
+        $user = $this->makeUser('cashier');
+
+        $this->postJson('/api/v1/login', [
+            'email' => $user->email,
+            'password' => 'password',
+        ])->assertOk();
+
+        $login = AuditEvent::query()
+            ->where('action', AuditAction::AuthLoginSucceeded->value)
+            ->where('subject_id', $user->id)
+            ->latest('id')
+            ->first();
+
+        $this->assertNotNull($login);
+        $this->assertSame($user->id, $login->actor_id);
+        $this->assertSame('success', $login->details['outcome']);
+        $this->assertArrayNotHasKey('email', $login->details ?? []);
+        $this->assertArrayNotHasKey('password', $login->details ?? []);
+
+        $this->postJson('/api/v1/logout')->assertOk();
+
+        $logout = AuditEvent::query()
+            ->where('action', AuditAction::AuthLoggedOut->value)
+            ->where('subject_id', $user->id)
+            ->latest('id')
+            ->first();
+
+        $this->assertNotNull($logout);
+        $this->assertSame($user->id, $logout->actor_id);
+    }
+
+    public function test_failed_login_for_existing_account_is_audited_without_email(): void
+    {
+        $user = $this->makeUser('cashier');
+
+        $this->postJson('/api/v1/login', [
+            'email' => $user->email,
+            'password' => 'wrong-password',
+        ])->assertUnauthorized();
+
+        $failed = AuditEvent::query()
+            ->where('action', AuditAction::AuthLoginFailed->value)
+            ->where('subject_id', $user->id)
+            ->latest('id')
+            ->first();
+
+        $this->assertNotNull($failed);
+        $this->assertSame('failed', $failed->details['outcome']);
+        $this->assertSame('invalid_credentials', $failed->details['reason']);
+        $this->assertArrayNotHasKey('email', $failed->details ?? []);
+    }
+
+    public function test_failed_login_for_unknown_email_writes_no_audit_row(): void
+    {
+        $this->postJson('/api/v1/login', [
+            'email' => 'nobody@example.com',
+            'password' => 'password',
+        ])->assertUnauthorized();
+
+        $this->assertSame(0, AuditEvent::query()
+            ->where('action', AuditAction::AuthLoginFailed->value)
+            ->count());
     }
 
     public function test_login_is_rate_limited(): void

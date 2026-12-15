@@ -5,12 +5,14 @@ namespace App\Modules\PatientRegistry\Services;
 use App\Modules\IdentityAccess\Enums\AuditAction;
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\IdentityAccess\Services\RecordAuditEventService;
+use App\Modules\PatientRegistry\Exceptions\RegistrationIdempotencyKeyConflictException;
 use App\Modules\PatientRegistry\Models\Patient;
 use App\Modules\PatientRegistry\Models\PatientMerge;
 use App\Modules\PatientRegistry\Policies\PatientPolicy;
 use App\Modules\Visits\Models\Visit;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -124,6 +126,14 @@ class ManagePatientRegistryService
      * already exist they are returned alongside for staff review;
      * they are never auto-merged into the new record (A1-D01).
      *
+     * Idempotency (2026-12-15 standard, C1-T2 pattern): when the
+     * caller supplies idempotency_key, a replay with the same key,
+     * actor, and payload returns the original patient (no new row
+     * or audit event); the same key under a different actor or a
+     * different payload throws
+     * RegistrationIdempotencyKeyConflictException (409). Without a
+     * key, behavior is unchanged (backward compatible).
+     *
      * @param  array<string, mixed>  $attributes
      * @return array{patient: Patient, candidates: Collection<int, Patient>}
      */
@@ -133,33 +143,127 @@ class ManagePatientRegistryService
             throw new AuthorizationException('This action is unauthorized.');
         }
 
+        $idempotencyKey = isset($attributes['idempotency_key']) && trim((string) $attributes['idempotency_key']) !== ''
+            ? trim((string) $attributes['idempotency_key'])
+            : null;
+
+        if ($idempotencyKey !== null) {
+            $existing = Patient::query()
+                ->where('registration_idempotency_key', $idempotencyKey)
+                ->first();
+
+            if ($existing !== null) {
+                if ($existing->registered_by === $actor->id
+                    && $this->registrationPayloadMatches($existing, $attributes)) {
+                    return ['patient' => $existing, 'candidates' => $this->candidatesFor($actor, $attributes)];
+                }
+
+                throw new RegistrationIdempotencyKeyConflictException;
+            }
+        }
+
+        $candidates = $this->candidatesFor($actor, $attributes);
+
+        $attempts = 0;
+
+        while (true) {
+            $attempts++;
+
+            try {
+                $patient = DB::transaction(function () use ($actor, $attributes, $idempotencyKey) {
+                    if ($idempotencyKey !== null) {
+                        $raced = Patient::query()
+                            ->where('registration_idempotency_key', $idempotencyKey)
+                            ->lockForUpdate()
+                            ->first();
+
+                        if ($raced !== null) {
+                            if ($raced->registered_by === $actor->id
+                                && $this->registrationPayloadMatches($raced, $attributes)) {
+                                return $raced;
+                            }
+
+                            throw new RegistrationIdempotencyKeyConflictException;
+                        }
+                    }
+
+                    $created = Patient::query()->create([
+                        'first_name' => isset($attributes['first_name']) ? trim((string) $attributes['first_name']) : null,
+                        'last_name' => isset($attributes['last_name']) ? trim((string) $attributes['last_name']) : null,
+                        'date_of_birth' => $attributes['date_of_birth'] ?? null,
+                        'sex' => $attributes['sex'] ?? null,
+                        'contact_phone' => $attributes['contact_phone'] ?? null,
+                        'email' => $attributes['email'] ?? null,
+                        'address' => $attributes['address'] ?? null,
+                        'registration_idempotency_key' => $idempotencyKey,
+                        'registered_by' => $actor->id,
+                    ]);
+
+                    $this->auditRecorder->record($actor, AuditAction::PatientRegistered, $created, [
+                        'patient_id' => $created->id,
+                    ]);
+
+                    return $created;
+                });
+
+                break;
+            } catch (QueryException $exception) {
+                if ($idempotencyKey === null || $attempts >= 5 || ! $this->isUniqueViolation($exception)) {
+                    throw $exception;
+                }
+            }
+        }
+
+        return ['patient' => $patient, 'candidates' => $candidates];
+    }
+
+    /**
+     * Exact name + DOB candidates for a registration payload.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @return Collection<int, Patient>
+     */
+    protected function candidatesFor(User $actor, array $attributes): Collection
+    {
         $firstName = trim((string) ($attributes['first_name'] ?? ''));
         $lastName = trim((string) ($attributes['last_name'] ?? ''));
         $dateOfBirth = $attributes['date_of_birth'] ?? null;
 
-        $candidates = ($firstName !== '' && $lastName !== '' && $dateOfBirth !== null && $dateOfBirth !== '')
+        return ($firstName !== '' && $lastName !== '' && $dateOfBirth !== null && $dateOfBirth !== '')
             ? $this->findCandidates($actor, $firstName, $lastName, (string) $dateOfBirth)
             : new Collection;
+    }
 
-        $patient = DB::transaction(function () use ($actor, $attributes) {
-            $created = Patient::query()->create([
-                'first_name' => isset($attributes['first_name']) ? trim((string) $attributes['first_name']) : null,
-                'last_name' => isset($attributes['last_name']) ? trim((string) $attributes['last_name']) : null,
-                'date_of_birth' => $attributes['date_of_birth'] ?? null,
-                'sex' => $attributes['sex'] ?? null,
-                'contact_phone' => $attributes['contact_phone'] ?? null,
-                'email' => $attributes['email'] ?? null,
-                'address' => $attributes['address'] ?? null,
-            ]);
+    /**
+     * Whether a stored patient matches a registration payload on the
+     * demographic fields (idempotency replay check). Contact details
+     * are compared exactly as stored; name parts are trimmed.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    protected function registrationPayloadMatches(Patient $patient, array $attributes): bool
+    {
+        $normalize = fn (mixed $value): ?string => $value === null || $value === '' ? null : trim((string) $value);
 
-            $this->auditRecorder->record($actor, AuditAction::PatientRegistered, $created, [
-                'patient_id' => $created->id,
-            ]);
+        $storedDob = $patient->date_of_birth?->format('Y-m-d');
+        $payloadDob = isset($attributes['date_of_birth']) && $attributes['date_of_birth'] !== ''
+            ? substr(trim((string) $attributes['date_of_birth']), 0, 10)
+            : null;
 
-            return $created;
-        });
+        return $normalize($patient->first_name) === $normalize($attributes['first_name'] ?? null)
+            && $normalize($patient->last_name) === $normalize($attributes['last_name'] ?? null)
+            && $storedDob === $payloadDob
+            && $normalize($patient->sex) === $normalize($attributes['sex'] ?? null)
+            && $normalize($patient->contact_phone) === $normalize($attributes['contact_phone'] ?? null)
+            && $normalize($patient->email) === $normalize($attributes['email'] ?? null)
+            && $normalize($patient->address) === $normalize($attributes['address'] ?? null);
+    }
 
-        return ['patient' => $patient, 'candidates' => $candidates];
+    protected function isUniqueViolation(QueryException $exception): bool
+    {
+        return $exception->getCode() === '23000'
+            || str_contains($exception->getMessage(), 'UNIQUE constraint failed')
+            || str_contains($exception->getMessage(), 'Duplicate entry');
     }
 
     /**

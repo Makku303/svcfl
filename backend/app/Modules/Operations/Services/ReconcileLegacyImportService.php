@@ -129,6 +129,13 @@ class ReconcileLegacyImportService
      * exceptions as known and owned; it never edits migrated records
      * and never clears the underlying import exceptions.
      *
+     * Dual sign-off (2026-12-15 standard): two distinct accountable
+     * staff members must sign off (technical lead and laboratory
+     * lead roles). The first call records signed_off_by; a second
+     * call by a different actor records second_signed_off_by and
+     * completes the sign-off. The same actor cannot provide both.
+     * Each sign-off emits its own audit event.
+     *
      * @return array<string, mixed>
      */
     public function signOff(User $actor, LegacyReconciliationRun $run, ?string $notes = null): array
@@ -141,30 +148,50 @@ class ReconcileLegacyImportService
             );
         }
 
-        if ($run->signed_off_by !== null) {
+        if ($run->hasDualSignOff()) {
             throw new InvalidArgumentException(
                 'Reconciliation run '.$run->id.' has already been signed off.'
             );
         }
 
-        $run->forceFill([
-            'signed_off_by' => $actor->id,
-            'signed_off_at' => now(),
-            'sign_off_notes' => $notes !== null && trim($notes) !== '' ? trim($notes) : null,
-        ])->save();
+        $isFirstSignOff = $run->signed_off_by === null;
+
+        if (! $isFirstSignOff && (int) $run->signed_off_by === (int) $actor->id) {
+            throw new InvalidArgumentException(
+                'Dual sign-off requires a second, different accountable staff member.'
+            );
+        }
+
+        if ($isFirstSignOff) {
+            $run->forceFill([
+                'signed_off_by' => $actor->id,
+                'signed_off_at' => now(),
+                'sign_off_notes' => $notes !== null && trim($notes) !== '' ? trim($notes) : null,
+            ])->save();
+        } else {
+            $run->forceFill([
+                'second_signed_off_by' => $actor->id,
+                'second_signed_off_at' => now(),
+            ])->save();
+        }
 
         $this->auditRecorder->record($actor, AuditAction::LegacyReconciliationSignedOff, $run, [
             'reconciliation_run_id' => $run->id,
             'verdict' => $run->verdict,
             'exception_count' => $run->exception_count,
             'duplicate_candidate_groups' => $run->duplicate_candidate_groups,
+            'sign_off_stage' => $isFirstSignOff ? 'first' : 'second',
+            'dual_sign_off_complete' => $run->hasDualSignOff(),
         ]);
 
         return [
             'run_id' => $run->id,
             'verdict' => $run->verdict,
-            'signed_off_by' => $actor->id,
+            'signed_off_by' => $run->signed_off_by,
             'signed_off_at' => $run->signed_off_at?->toIso8601String(),
+            'second_signed_off_by' => $run->second_signed_off_by,
+            'second_signed_off_at' => $run->second_signed_off_at?->toIso8601String(),
+            'dual_sign_off_complete' => $run->hasDualSignOff(),
             'exception_count' => $run->exception_count,
         ];
     }

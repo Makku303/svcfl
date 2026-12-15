@@ -246,7 +246,9 @@ class CatalogExaminationApiTest extends TestCase
             'examination_id' => $examination->id,
             'unit_price' => '100.00',
             'effective_from' => now()->subDay(),
-            'effective_to' => null,
+            // Bounded so the future record does not overlap (2026-12-15
+            // overlap standard); the assertion under test is unchanged.
+            'effective_to' => now()->addDays(7),
             'recorded_by' => $admin->id,
         ]);
 
@@ -286,6 +288,38 @@ class CatalogExaminationApiTest extends TestCase
         $this->assertSame('100.00', $examination->priceAt(now()->subDays(20)));
         $this->assertSame('120.00', $examination->priceAt(now()));
         $this->assertSame('120.00', $examination->priceAt(now()->addDays(5)));
+    }
+
+    public function test_overlapping_price_window_is_rejected_but_touching_window_is_allowed(): void
+    {
+        $admin = $this->makeUser('catalog_administrator');
+        $examination = Examination::factory()->create(['code' => 'OVL-001', 'unit_price' => '100.00']);
+        ExaminationPriceRecord::factory()->create([
+            'examination_id' => $examination->id,
+            'unit_price' => '100.00',
+            'effective_from' => now()->subDays(30),
+            'effective_to' => now()->subDays(10),
+            'recorded_by' => $admin->id,
+        ]);
+
+        // Overlapping the existing window: rejected, nothing written.
+        $this->actingAs($admin, 'web')
+            ->postJson('/api/v1/catalog/examinations/'.$examination->id.'/prices', [
+                'unit_price' => '110.00',
+                'effective_from' => now()->subDays(20)->toDateTimeString(),
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('effective_from');
+
+        $this->assertSame(1, ExaminationPriceRecord::query()->where('examination_id', $examination->id)->count());
+
+        // Touching boundary (starts exactly when the prior ends): allowed.
+        $this->actingAs($admin, 'web')
+            ->postJson('/api/v1/catalog/examinations/'.$examination->id.'/prices', [
+                'unit_price' => '110.00',
+                'effective_from' => now()->subDays(10)->toDateTimeString(),
+            ])
+            ->assertCreated();
     }
 
     public function test_price_record_with_end_before_start_is_rejected(): void

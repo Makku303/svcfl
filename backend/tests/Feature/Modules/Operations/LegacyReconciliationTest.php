@@ -235,18 +235,46 @@ class LegacyReconciliationTest extends TestCase
         $result = $this->service->signOff($this->actor, $run, 'Catalog gap accepted; follow-up owned by operations.');
 
         $this->assertSame($this->actor->id, $result['signed_off_by']);
+        $this->assertFalse($result['dual_sign_off_complete']);
         $run->refresh();
         $this->assertSame($this->actor->id, $run->signed_off_by);
         $this->assertNotNull($run->signed_off_at);
         $this->assertSame('Catalog gap accepted; follow-up owned by operations.', $run->sign_off_notes);
+        $this->assertFalse($run->hasDualSignOff());
 
-        $event = AuditEvent::query()
-            ->where('action', AuditAction::LegacyReconciliationSignedOff->value)
-            ->sole();
-        $this->assertSame($this->actor->id, $event->actor_id);
-
+        // Same actor cannot provide the second sign-off (dual sign-off).
         try {
             $this->service->signOff($this->actor, $run);
+            $this->fail('Expected InvalidArgumentException for same-actor second sign-off.');
+        } catch (InvalidArgumentException $exception) {
+            $this->assertStringContainsString('second, different', $exception->getMessage());
+        }
+
+        $role = Role::query()->where('name', 'administrator')->firstOrFail();
+        $secondActor = User::factory()->create([
+            'role_id' => $role->id,
+            'account_status' => AccountStatus::Active,
+        ]);
+
+        $result = $this->service->signOff($secondActor, $run);
+        $this->assertTrue($result['dual_sign_off_complete']);
+        $run->refresh();
+        $this->assertTrue($run->hasDualSignOff());
+        $this->assertSame($secondActor->id, $run->second_signed_off_by);
+
+        $events = AuditEvent::query()
+            ->where('action', AuditAction::LegacyReconciliationSignedOff->value)
+            ->orderBy('id')
+            ->get();
+        $this->assertCount(2, $events);
+        $this->assertSame($this->actor->id, $events[0]->actor_id);
+        $this->assertSame('first', $events[0]->details['sign_off_stage']);
+        $this->assertSame($secondActor->id, $events[1]->actor_id);
+        $this->assertSame('second', $events[1]->details['sign_off_stage']);
+        $this->assertTrue($events[1]->details['dual_sign_off_complete']);
+
+        try {
+            $this->service->signOff($secondActor, $run);
             $this->fail('Expected InvalidArgumentException for a double sign-off.');
         } catch (InvalidArgumentException $exception) {
             $this->assertStringContainsString('already been signed off', $exception->getMessage());
@@ -355,6 +383,21 @@ class LegacyReconciliationTest extends TestCase
 
         $run->refresh();
         $this->assertSame($this->actor->id, $run->signed_off_by);
+        $this->assertFalse($run->hasDualSignOff());
+
+        $role = Role::query()->where('name', 'administrator')->firstOrFail();
+        $secondActor = User::factory()->create([
+            'role_id' => $role->id,
+            'account_status' => AccountStatus::Active,
+        ]);
+
+        $this->assertSame(0, Artisan::call('legacy:reconcile', [
+            '--sign-off' => $run->id,
+            '--actor' => $secondActor->id,
+        ]));
+
+        $run->refresh();
+        $this->assertTrue($run->hasDualSignOff());
 
         $this->assertSame(1, Artisan::call('legacy:reconcile', ['--actor' => 999999]));
     }

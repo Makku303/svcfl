@@ -187,7 +187,7 @@ Enforce these invariants in application services and, where practical, database 
 - Payment reversals and refunds are new auditable transactions, not deletion or silent edits.
 - Repeated requests are safe to retry through idempotency keys or unique operation references where duplicate submission is possible.
 
-Exact status names, reference intervals, critical thresholds, retention periods, and authorization rules must be approved by the clinic's laboratory lead and configured according to local requirements.
+Exact status names, reference intervals, critical thresholds, retention periods, and authorization rules must be approved by the clinic's laboratory lead and configured according to local requirements. Status names and authorization rules are approved in [A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md](./A1-T2-POLICY-AND-SERVICE-DECISION-REGISTER.md) (A1-D03/A1-D06, including the 2026-12-15 recommended standards); reference intervals and critical thresholds remain gated on laboratory-lead supply through the C2-T3 approval gate; retention follows the A1-D10 provisional standard (10 years) pending owner confirmation against local requirements.
 
 ## 8. Application interfaces and integrations
 
@@ -228,7 +228,7 @@ Set measurable service targets with clinic stakeholders before deployment. Initi
 - Routine backups should meet an agreed recovery point and recovery time objective.
 - Operational dashboards should show collection-to-result and result-to-release turnaround time, with clear definitions for each metric.
 
-Capacity values and recovery objectives are deployment decisions; avoid selecting them without expected volume and clinic operating-hour information.
+Capacity values and recovery objectives are deployment decisions; avoid selecting them without expected volume and clinic operating-hour information. Provisional standards approved 2026-12-15 (A1-D11/A1-D12): 200 routine / 400 peak visits/day, 07:00–19:00 operating hours, RPO ≤ 1 hour, RTO ≤ 4 hours — confirm with owner-supplied figures before production sizing is authoritative.
 
 ## 12. Suggested implementation sequence
 

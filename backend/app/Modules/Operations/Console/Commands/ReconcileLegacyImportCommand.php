@@ -78,7 +78,9 @@ class ReconcileLegacyImportCommand extends Command
                     return self::SUCCESS;
                 }
 
-                $this->info('Reconciliation run '.$result['run_id'].' signed off by staff '.$result['signed_off_by'].'.');
+                $this->info($result['dual_sign_off_complete']
+                    ? 'Reconciliation run '.$result['run_id'].' dual sign-off complete (staff '.$result['signed_off_by'].' and '.$result['second_signed_off_by'].').'
+                    : 'Reconciliation run '.$result['run_id'].' first sign-off recorded by staff '.$result['signed_off_by'].'; a second, different accountable staff member must sign off.');
 
                 return self::SUCCESS;
             }

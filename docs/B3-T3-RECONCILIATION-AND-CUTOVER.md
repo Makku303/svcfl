@@ -129,7 +129,7 @@ This is the procedure the tooling supports. Steps 1–4 are executable today aga
 3. **Reconcile.** Run `php artisan legacy:reconcile --actor=<id>`. Resolve or explicitly sign off every listed exception (`--sign-off` with notes). Review duplicate-patient candidates with authorized staff (never auto-merge, A1-D01) and source-drift entries.
 4. **Rehearse rollback.** Run `php artisan legacy:rollback --actor=<id> --dry-run` and confirm the plan matches expectations. If the import must be undone, run without `--dry-run`; blocked records (payments, progress, dependents) stay and must be handled through normal application controls.
 5. **Cutover gate.** Run `php artisan legacy:cutover-check --actor=<id>`; all four gates must pass. Then, in the legacy deployment, disable the legacy result-entry/lookup paths (§3.1) so they cannot be used in parallel with the authorized workflow. Keep the legacy database read-only for audit reference per the retention decision (§7).
-6. **Post-cutover.** New work enters only through the authorized workflow (E1–E3). Migrated visits/orders remain in their initial states until staff progress them through the normal services; whether historical intakes should be closed at cutover is the clinic decision in §7 — the tooling does not infer it.
+6. **Post-cutover.** New work enters only through the authorized workflow (E1–E3). Per the 2026-12-15 standard (§7, Q2), close historical migrated visits/orders as `completed` at cutover through the normal workflow services (administrative closure, audited) — the importer itself infers no closure. Historical results found outside the legacy database are re-entered through E1–E3 or excluded by signed-off exception (Q1).
 
 ## 7. Clinical workflow review — decisions requiring stakeholder confirmation
 
@@ -153,6 +153,10 @@ Reviewer role: clinical workflow reviewer. This section traces the migration jou
 | B3T3-Q5 | When are migrated catalog rows (0.00 prices, null clinical metadata) priced/activated or deactivated for live ordering? | Until C2 assigns approved prices/metadata, migrated examinations/packages are import provenance, not sellable catalog entries (B3-T2 §8). | Catalog owner / laboratory lead (C2) |
 | B3T3-Q6 | What is the production rollback decision point — latest time/trigger at which a rollback (vs. forward-fix) is authorized? | Rollback is rehearsed and guarded, but the go/no-go trigger is an operational policy decision, not a code default. | Technical/operations lead (A1-D12/A1-D13) |
 
+**Resolutions (2026-12-15, recommended standards; A1-D13):** Q1 — re-enter through the authorized E1–E3 workflow or formally exclude by signed-off exception; never bulk-import without provenance. Q2 — close historical migrated visits/orders as `completed` at cutover (administrative runbook action, §6 step 6). Q3 — dual sign-off: technical lead **and** laboratory lead, with notes (tooling already records actor/time/notes). Q4 — A1-D10 provisional standard: 10 years for the frozen legacy database and import snapshots. Q5 — migrated rows stay non-sellable until a catalog administrator prices them via C2 (deactivate if not priced before go-live). Q6 — rollback on any failed cutover gate, unexplained reconciliation difference, or data-loss/corruption evidence; forward-fix only after post-cutover verification passes.
+
+**Code alignment (2026-12-15):** Q3 dual sign-off is **implemented** — `ReconcileLegacyImportService::signOff()` now requires two distinct accountable actors (first + second, each audited; same-actor second sign-off rejected), `legacy_reconciliation_runs.second_signed_off_by/at` added, and both cutover gates require `hasDualSignOff()`. Q1/Q2/Q4/Q5/Q6 remain runbook/operational standards (no code change; Q2 closure is an administrative action at cutover time).
+
 ## 8. Test evidence
 
 Run from `backend/` (2026-12-15): `php artisan test --filter=LegacyReconciliationTest` → **7 passed (48 assertions)**; `--filter=LegacyRollbackTest` → **5 passed (36 assertions)**; `--filter=LegacyCutoverCheckTest` → **7 passed (26 assertions)**; full suite `php artisan test` → **238 passed (1125 assertions)**, 0 failures (219 baseline + 19 new). Pint formatting applied to all new/changed PHP files.
@@ -160,8 +164,8 @@ Run from `backend/` (2026-12-15): `php artisan test --filter=LegacyReconciliatio
 ## 9. Unresolved decisions and residual risks
 
 - **Production data shape**: built and tested against the legacy *schema* with representative synthetic rows. Production volumes, additional columns, or `results` rows are unknown until the production dry run (§6 step 1). The reconciliation tolerates missing optional tables/columns the same way the importer does.
-- **Historical intake closure, exception sign-off ownership, retention, catalog activation, rollback trigger**: §7 (B3T3-Q2–Q6) — clinic/operations decisions, recorded here rather than assumed.
-- **Historical results**: §7 (B3T3-Q1). If stakeholders confirm historical results exist, importing them requires a separate, explicitly approved mapping with reviewer/authorization provenance — out of B3-T3 scope.
+- **Historical intake closure, exception sign-off ownership, retention, catalog activation, rollback trigger**: §7 (B3T3-Q2–Q6) — **resolved 2026-12-15** by recommended standards (A1-D13/A1-D10); see §7 resolutions. Named individual signatories remain TBD and must be recorded at cutover.
+- **Historical results**: §7 (B3T3-Q1) — **resolved 2026-12-15**: re-entry through E1–E3 or formal exclusion only; no bulk import without provenance.
 - **Duplicate patients**: reported, never merged (A1-D01). Merge/review workflow is C1.
 - **Legacy deployment retirement**: the new application provably registers no legacy paths (§3.1), but disabling them in the legacy deployment itself is an operational step (§6 step 5) requiring technical-lead direction.
 

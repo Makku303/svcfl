@@ -357,6 +357,53 @@ class CatalogPackageApiTest extends TestCase
         $this->assertSame(1, PackageVersion::query()->where('package_id', $packageId)->count());
     }
 
+    public function test_overlapping_package_price_window_is_rejected(): void
+    {
+        $admin = $this->makeUser('catalog_administrator');
+        $package = Package::factory()->create(['code' => 'PKG-OVL', 'unit_price' => '1000.00']);
+        PackagePriceRecord::factory()->create([
+            'package_id' => $package->id,
+            'unit_price' => '1000.00',
+            'effective_from' => now()->subDays(30),
+            'effective_to' => null,
+            'recorded_by' => $admin->id,
+        ]);
+
+        $this->actingAs($admin, 'web')
+            ->postJson('/api/v1/catalog/packages/'.$package->id.'/prices', [
+                'unit_price' => '1100.00',
+                'effective_from' => now()->subDays(5)->toDateTimeString(),
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('effective_from');
+
+        $this->assertSame(1, PackagePriceRecord::query()->where('package_id', $package->id)->count());
+    }
+
+    public function test_overlapping_package_version_window_is_rejected(): void
+    {
+        $admin = $this->makeUser('catalog_administrator');
+        $examination = Examination::factory()->create();
+        $package = Package::factory()->create(['code' => 'PKG-VOVL', 'is_active' => true]);
+        PackageVersion::factory()->create([
+            'package_id' => $package->id,
+            'version_number' => 1,
+            'effective_from' => now()->subDays(30),
+            'effective_to' => now()->subDays(10),
+            'created_by' => $admin->id,
+        ]);
+
+        $this->actingAs($admin, 'web')
+            ->postJson('/api/v1/catalog/packages/'.$package->id.'/versions', [
+                'effective_from' => now()->subDays(20)->toDateTimeString(),
+                'components' => [['examination_id' => $examination->id]],
+            ])
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('effective_from');
+
+        $this->assertSame(1, PackageVersion::query()->where('package_id', $package->id)->count());
+    }
+
     public function test_current_version_at_resolves_by_effective_window(): void
     {
         $admin = $this->makeUser('catalog_administrator');
@@ -390,7 +437,9 @@ class CatalogPackageApiTest extends TestCase
             'package_id' => $package->id,
             'unit_price' => '1000.00',
             'effective_from' => now()->subDay(),
-            'effective_to' => null,
+            // Bounded so the future record does not overlap (2026-12-15
+            // overlap standard); the assertion under test is unchanged.
+            'effective_to' => now()->addDays(7),
             'recorded_by' => $admin->id,
         ]);
 

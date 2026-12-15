@@ -15,6 +15,8 @@ use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
@@ -199,13 +201,32 @@ class StaffAccountLifecycleTest extends TestCase
         $this->assertNull($target->fresh()->deactivated_at);
     }
 
+    public function test_reactivation_forces_password_reset_and_invalidates_old_password(): void
+    {
+        Notification::fake();
+
+        $actor = $this->makeUser(RoleName::Administrator);
+        $target = $this->makeUser(RoleName::BenchStaff);
+        $oldHash = $target->fresh()->password;
+
+        $this->service->suspend($actor, $target, 'investigation');
+        $this->service->reactivate($actor, $target);
+
+        $fresh = $target->fresh();
+
+        $this->assertTrue($fresh->isActive());
+        $this->assertNotSame($oldHash, $fresh->password);
+        $this->assertFalse(Hash::check('password', $fresh->password));
+        $this->assertDatabaseHas('password_reset_tokens', ['email' => $fresh->email]);
+    }
+
     public function test_password_recovery_uses_laravel_broker(): void
     {
         // The default reset notification builds a password.reset URL; this
         // API-only app has no such named route yet (B1-T2 owns HTTP wiring).
         // Fake notifications so the broker runs without rendering the URL,
         // and assert the reset token was persisted by the broker.
-        \Illuminate\Support\Facades\Notification::fake();
+        Notification::fake();
 
         $actor = $this->makeUser(RoleName::Administrator);
         $target = $this->makeUser(RoleName::Cashier);

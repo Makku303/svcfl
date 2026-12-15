@@ -16,6 +16,7 @@ use App\Modules\IdentityAccess\Models\User;
 use App\Modules\IdentityAccess\Services\RecordAuditEventService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -53,7 +54,20 @@ use Illuminate\Validation\ValidationException;
  * approval. Values stored before this gate remain readable as
  * pending_review ("grandfather but review") until approved in
  * place via approveClinicalMetadata. No clinical values are ever
- * defaulted or seeded here.
+ * defaulted or seeded here. Note (2026-12-15 standard): self-
+ * approval (recorder = approver) is prohibited for real values by
+ * analogy to A1-D06, but examinations carry no entry-attribution
+ * (entered_by) column, so recorder ≠ approver cannot yet be
+ * enforced in code; entry + approval by one
+ * enable_clinical_metadata holder under a recorded delegation
+ * label remains the interim behavior until entry attribution
+ * lands (C2 follow-up). See docs/C2-T3-CLINICAL-METADATA-GATE.md.
+ *
+ * Effective windows (2026-12-15 standard): overlapping price and
+ * package-version windows are rejected at entry (422). Touching
+ * boundaries (one window ending exactly when the next begins) do
+ * not overlap. Read resolution (priceAt/currentVersionAt) keeps
+ * the latest-effective_from fallback for legacy/imported rows.
  *
  * Authorization: manage_catalog via ExaminationPolicy/PackagePolicy
  * (catalog_administrator only, B1-T1). Browsing requires
@@ -275,6 +289,7 @@ class ManageCatalogService
         $from = $this->parseDateTime($effectiveFrom) ?? now();
         $to = $this->parseDateTime($effectiveTo);
         $this->guardEffectiveWindow($from, $to, 'effective_from', 'effective_to');
+        $this->guardNoOverlappingExaminationPriceWindow($examination, $from, $to);
 
         return DB::transaction(function () use ($actor, $examination, $unitPrice, $from, $to) {
             return $this->applyExaminationPrice($actor, $examination, $unitPrice, $from, $to);
@@ -529,6 +544,7 @@ class ManageCatalogService
         $from = $this->parseDateTime($effectiveFrom) ?? now();
         $to = $this->parseDateTime($effectiveTo);
         $this->guardEffectiveWindow($from, $to, 'effective_from', 'effective_to');
+        $this->guardNoOverlappingPackagePriceWindow($package, $from, $to);
 
         return DB::transaction(function () use ($actor, $package, $unitPrice, $from, $to) {
             return $this->applyPackagePrice($actor, $package, $unitPrice, $from, $to);
@@ -556,6 +572,7 @@ class ManageCatalogService
         $to = $this->parseDateTime($window['effective_to'] ?? null);
         $this->guardEffectiveWindow($from, $to, 'effective_from', 'effective_to');
         $this->guardWindowWithinPackageWindow($from, $to, $package->effective_from, $package->effective_to);
+        $this->guardNoOverlappingPackageVersionWindow($package, $from, $to);
 
         $resolvedComponents = $this->resolveComponents($components);
 
@@ -666,8 +683,8 @@ class ManageCatalogService
         $this->auditRecorder->record($actor, AuditAction::ExaminationPriceRecorded, $record, [
             'examination_code' => $examination->code,
             'unit_price' => (string) $unitPrice,
-            'effective_from' => \Illuminate\Support\Carbon::instance(\DateTimeImmutable::createFromInterface($from))->toISOString(),
-            'effective_to' => $to !== null ? \Illuminate\Support\Carbon::instance(\DateTimeImmutable::createFromInterface($to))->toISOString() : null,
+            'effective_from' => Carbon::instance(\DateTimeImmutable::createFromInterface($from))->toISOString(),
+            'effective_to' => $to !== null ? Carbon::instance(\DateTimeImmutable::createFromInterface($to))->toISOString() : null,
         ]);
 
         return $record;
@@ -694,8 +711,8 @@ class ManageCatalogService
         $this->auditRecorder->record($actor, AuditAction::PackagePriceRecorded, $record, [
             'package_code' => $package->code,
             'unit_price' => (string) $unitPrice,
-            'effective_from' => \Illuminate\Support\Carbon::instance(\DateTimeImmutable::createFromInterface($from))->toISOString(),
-            'effective_to' => $to !== null ? \Illuminate\Support\Carbon::instance(\DateTimeImmutable::createFromInterface($to))->toISOString() : null,
+            'effective_from' => Carbon::instance(\DateTimeImmutable::createFromInterface($from))->toISOString(),
+            'effective_to' => $to !== null ? Carbon::instance(\DateTimeImmutable::createFromInterface($to))->toISOString() : null,
         ]);
 
         return $record;
@@ -779,8 +796,8 @@ class ManageCatalogService
      * ValidationException before anything is written.
      *
      * @param  array<string, mixed>  $attributes
-     * @return array<string, array{source: string, approver_role_label: string, effective_from: \Illuminate\Support\Carbon, effective_to: ?\Illuminate\Support\Carbon}>
-     *         Normalized approval details keyed by gated field.
+     * @return array<string, array{source: string, approver_role_label: string, effective_from: Carbon, effective_to: ?Carbon}>
+     *                                                                                                                          Normalized approval details keyed by gated field.
      */
     protected function guardClinicalMetadataGate(User $actor, ?Examination $examination, array $attributes): array
     {
@@ -812,6 +829,7 @@ class ManageCatalogService
 
             if (! $this->examinationPolicy->enableClinicalMetadata($actor, $examination ?? new Examination)) {
                 $errors[$field] = ['This clinical metadata value requires the enable_clinical_metadata permission to enter or change.'];
+
                 continue;
             }
 
@@ -819,6 +837,7 @@ class ManageCatalogService
 
             if (! is_array($details)) {
                 $errors[$field] = ['Approval details (source, approver role label, and effective dates) are required to enter or change this clinical metadata value.'];
+
                 continue;
             }
 
@@ -845,7 +864,7 @@ class ManageCatalogService
      * approve endpoint's key).
      *
      * @param  array<string, mixed>  $details
-     * @return array{source: string, approver_role_label: string, effective_from: \Illuminate\Support\Carbon, effective_to: ?\Illuminate\Support\Carbon}
+     * @return array{source: string, approver_role_label: string, effective_from: Carbon, effective_to: ?Carbon}
      */
     protected function normalizeClinicalMetadataApproval(array $details, string $keyPrefix): array
     {
@@ -896,7 +915,7 @@ class ManageCatalogService
      * window, and a short value-hash prefix only — never the
      * clinical value itself.
      *
-     * @param  array{source: string, approver_role_label: string, effective_from: \Illuminate\Support\Carbon, effective_to: ?\Illuminate\Support\Carbon}  $approval
+     * @param  array{source: string, approver_role_label: string, effective_from: Carbon, effective_to: ?Carbon}  $approval
      */
     protected function recordClinicalMetadataApproval(User $actor, Examination $examination, string $field, string $value, array $approval): ExaminationClinicalMetadataApproval
     {
@@ -970,6 +989,95 @@ class ManageCatalogService
         }
     }
 
+    /**
+     * Reject a new examination price window that overlaps an
+     * existing record (2026-12-15 standard). Windows are half-open
+     * [from, to): touching boundaries do not overlap; a null bound
+     * is open-ended on that side.
+     */
+    protected function guardNoOverlappingExaminationPriceWindow(Examination $examination, \DateTimeInterface $from, ?\DateTimeInterface $to): void
+    {
+        $overlaps = ExaminationPriceRecord::query()
+            ->where('examination_id', $examination->id)
+            ->where(function ($query) use ($from, $to) {
+                $query->where('effective_from', '<', $to ?? '9999-12-31 23:59:59')
+                    ->where(function ($inner) use ($from) {
+                        $inner->whereNull('effective_to')
+                            ->orWhere('effective_to', '>', $from);
+                    });
+            })
+            ->exists();
+
+        if ($overlaps) {
+            throw ValidationException::withMessages([
+                'effective_from' => ['The price effective window overlaps an existing price record. Close the prior window or choose a non-overlapping window.'],
+            ]);
+        }
+    }
+
+    /**
+     * Reject a new package price window that overlaps an existing
+     * record (2026-12-15 standard). See the examination guard.
+     */
+    protected function guardNoOverlappingPackagePriceWindow(Package $package, \DateTimeInterface $from, ?\DateTimeInterface $to): void
+    {
+        $overlaps = PackagePriceRecord::query()
+            ->where('package_id', $package->id)
+            ->where(function ($query) use ($from, $to) {
+                $query->where('effective_from', '<', $to ?? '9999-12-31 23:59:59')
+                    ->where(function ($inner) use ($from) {
+                        $inner->whereNull('effective_to')
+                            ->orWhere('effective_to', '>', $from);
+                    });
+            })
+            ->exists();
+
+        if ($overlaps) {
+            throw ValidationException::withMessages([
+                'effective_from' => ['The price effective window overlaps an existing price record. Close the prior window or choose a non-overlapping window.'],
+            ]);
+        }
+    }
+
+    /**
+     * Reject a new package version window that overlaps an existing
+     * version (2026-12-15 standard). Open-ended windows (null
+     * bounds) overlap everything on that side, so a new version
+     * after an open-ended version must first close it — versions
+     * are append-only, so in practice the new window starts after
+     * the prior window's end.
+     */
+    protected function guardNoOverlappingPackageVersionWindow(Package $package, ?\DateTimeInterface $from, ?\DateTimeInterface $to): void
+    {
+        $overlaps = PackageVersion::query()
+            ->where('package_id', $package->id)
+            ->where(function ($query) use ($from, $to) {
+                $query->where(function ($inner) use ($to) {
+                    if ($to === null) {
+                        $inner->whereNotNull('effective_from');
+                    } else {
+                        $inner->whereNull('effective_from')
+                            ->orWhere('effective_from', '<', $to);
+                    }
+                })
+                    ->where(function ($inner) use ($from) {
+                        if ($from === null) {
+                            $inner->whereNotNull('effective_to');
+                        } else {
+                            $inner->whereNull('effective_to')
+                                ->orWhere('effective_to', '>', $from);
+                        }
+                    });
+            })
+            ->exists();
+
+        if ($overlaps) {
+            throw ValidationException::withMessages([
+                'effective_from' => ['The version effective window overlaps an existing package version. Choose a non-overlapping window.'],
+            ]);
+        }
+    }
+
     protected function guardWindowWithinPackageWindow(
         ?\DateTimeInterface $from,
         ?\DateTimeInterface $to,
@@ -989,17 +1097,17 @@ class ManageCatalogService
         }
     }
 
-    protected function parseDateTime(mixed $value): ?\Illuminate\Support\Carbon
+    protected function parseDateTime(mixed $value): ?Carbon
     {
         if ($value === null || $value === '') {
             return null;
         }
 
         if ($value instanceof \DateTimeInterface) {
-            return \Illuminate\Support\Carbon::instance(\DateTimeImmutable::createFromInterface($value));
+            return Carbon::instance(\DateTimeImmutable::createFromInterface($value));
         }
 
-        return \Illuminate\Support\Carbon::parse((string) $value);
+        return Carbon::parse((string) $value);
     }
 
     protected function authorizeExaminationViewAny(User $actor): void

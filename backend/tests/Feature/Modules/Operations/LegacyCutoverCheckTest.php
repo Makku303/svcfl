@@ -236,6 +236,13 @@ class LegacyCutoverCheckTest extends TestCase
         $run = LegacyReconciliationRun::query()->sole();
         $this->reconciler->signOff($this->actor, $run, 'Accepted for cutover.');
 
+        // Dual sign-off (2026-12-15 standard): one sign-off is not enough.
+        $result = $this->service->check($this->actor);
+        $this->assertFalse($result['ready']);
+        $this->assertFalse($result['gates']['reconciliation']['passed']);
+
+        $this->reconciler->signOff($this->otherActor, $run);
+
         $result = $this->service->check($this->actor);
 
         $this->assertTrue($result['ready']);

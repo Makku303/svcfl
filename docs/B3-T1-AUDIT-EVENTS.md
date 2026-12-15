@@ -107,8 +107,8 @@ Run from `backend/` (2026-12-15): `php artisan test --filter=WorkflowAuditEvents
 ## 8. Unresolved decisions and residual risks
 
 - **Creation-flow auditing**: patient registration (C1), order placement (C3), payment posting (C4), result entry (E1), and delivery (E3) services do not exist yet. Those packages must emit audit events through `RecordAuditEventService` inside their transactions; the recorder and vocabulary pattern are established here, but the actions for those flows are owned by their packages.
-- **Authentication-event auditing** (login success/failure, logout): still open from B1-T3 §7 — a privacy-owner decision, not implemented here.
-- **Audit retention period**: gated by A1-D10; no retention/deletion job is implemented. Rows are retained indefinitely until the privacy owner sets a period.
+- **Authentication-event auditing** (login success/failure, logout): **resolved 2026-12-15** — record them as audit events (actor/email hash, IP, outcome; no credentials). Implementation is a B1-T3 follow-up / F3 item (see [B1-T3-AUDIT-IDENTITY-AND-ACCESS-CHANGES.md](./B1-T3-AUDIT-IDENTITY-AND-ACCESS-CHANGES.md) §7).
+- **Audit retention period**: provisional A1-D10 standard approved 2026-12-15 — **10 years**, append-only; no retention/deletion job runs until the privacy/compliance owner confirms against local requirements before production. Rows are retained indefinitely until then.
 - **DB-level append-only privileges**: deployment requirement (§1), owned by operations/F3.
 - **`reason` free text**: staff must not enter patient data/secrets (§4) — operational instruction.
 - **Legacy migration auditing**: B3-T2/B3-T3 own import/cutover audit considerations.

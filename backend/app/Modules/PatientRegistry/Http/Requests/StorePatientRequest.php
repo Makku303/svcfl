@@ -25,7 +25,7 @@ class StorePatientRequest extends FormRequest
      * (A1-D01 gated identifier list; B2-T1 schema allows blanks when
      * unknown). When supplied they drive the duplicate-candidate
      * check; candidates are reviewed by staff, never auto-merged.
- *
+     *
      * @return array<string, ValidationRule|array<mixed>|string>
      */
     public function rules(): array
@@ -38,6 +38,10 @@ class StorePatientRequest extends FormRequest
             'contact_phone' => ['sometimes', 'nullable', 'string', 'max:255'],
             'email' => ['sometimes', 'nullable', 'email', 'max:255'],
             'address' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            // Optional for backward compatibility; when supplied, a
+            // retry replays the original registration instead of
+            // creating a duplicate (2026-12-15 standard, C1-T2 pattern).
+            'idempotency_key' => ['sometimes', 'nullable', 'string', 'max:255'],
         ];
     }
 }

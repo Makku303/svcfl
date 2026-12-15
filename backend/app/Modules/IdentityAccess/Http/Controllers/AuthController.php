@@ -3,11 +3,13 @@
 namespace App\Modules\IdentityAccess\Http\Controllers;
 
 use App\Http\Controllers\Controller;
+use App\Modules\IdentityAccess\Enums\AuditAction;
 use App\Modules\IdentityAccess\Http\Requests\ForgotPasswordRequest;
 use App\Modules\IdentityAccess\Http\Requests\LoginRequest;
 use App\Modules\IdentityAccess\Http\Requests\ResetPasswordRequest;
 use App\Modules\IdentityAccess\Http\Resources\UserResource;
 use App\Modules\IdentityAccess\Models\User;
+use App\Modules\IdentityAccess\Services\RecordAuditEventService;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
@@ -27,6 +29,10 @@ use Illuminate\Validation\ValidationException;
  */
 class AuthController extends Controller
 {
+    public function __construct(
+        protected RecordAuditEventService $auditRecorder,
+    ) {}
+
     public function login(LoginRequest $request): JsonResponse
     {
         $credentials = $request->validated();
@@ -36,6 +42,8 @@ class AuthController extends Controller
         if ($user === null
             || ! Hash::check($credentials['password'], $user->password)
             || ! $user->isActive()) {
+            $this->recordFailedLogin($user);
+
             throw ValidationException::withMessages([
                 'email' => ['These credentials do not match our records.'],
             ])->status(401);
@@ -43,6 +51,10 @@ class AuthController extends Controller
 
         Auth::guard('web')->login($user);
         $request->session()->regenerate();
+
+        $this->auditRecorder->record($user, AuditAction::AuthLoginSucceeded, $user, [
+            'outcome' => 'success',
+        ], $user);
 
         $user->load('role.permissions');
 
@@ -54,8 +66,15 @@ class AuthController extends Controller
     public function logout(): JsonResponse
     {
         $request = request();
+        $user = $request->user();
 
         Auth::guard('web')->logout();
+
+        if ($user instanceof User) {
+            $this->auditRecorder->record($user, AuditAction::AuthLoggedOut, $user, [
+                'outcome' => 'success',
+            ], $user);
+        }
 
         if ($request->hasSession()) {
             $request->session()->invalidate();
@@ -63,6 +82,27 @@ class AuthController extends Controller
         }
 
         return response()->json(['message' => 'Logged out.']);
+    }
+
+    /**
+     * Record a failed login without creating an enumeration oracle
+     * (2026-12-15 standard): the submitted email is never persisted.
+     * When the account exists the event is attributed to it with a
+     * generic reason code; when it does not, no row is written —
+     * audit_events.entity_id is NOT NULL, and fabricating an entity
+     * would corrupt the append-only history. The generic 401 response
+     * is identical either way, so behavior reveals nothing.
+     */
+    protected function recordFailedLogin(?User $user): void
+    {
+        if ($user === null) {
+            return;
+        }
+
+        $this->auditRecorder->record($user, AuditAction::AuthLoginFailed, $user, [
+            'outcome' => 'failed',
+            'reason' => 'invalid_credentials',
+        ], $user);
     }
 
     public function user(): JsonResponse

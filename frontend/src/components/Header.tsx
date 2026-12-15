@@ -1,5 +1,5 @@
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../auth/useAuth';
+import { Link, useNavigate } from 'react-router-dom';
+import { hasPermission, useAuth } from '../auth/useAuth';
 
 export default function Header() {
   const { user, logout } = useAuth();
@@ -14,6 +14,13 @@ export default function Header() {
     <header className="app-header">
       <div className="app-header__inner">
         <span className="app-header__title">SVCFL Laboratory</span>
+        {user &&
+        (hasPermission(user, 'manage_catalog') ||
+          hasPermission(user, 'place_orders')) ? (
+          <nav aria-label="Primary" className="app-header__nav">
+            <Link to="/catalog">Catalog</Link>
+          </nav>
+        ) : null}
         {user ? (
           <div className="app-header__user">
             <span>

@@ -89,3 +89,129 @@ export interface RegisterPatientResponse {
   patient: Patient;
   candidates: PatientCandidate[];
 }
+
+// Catalog (C2-T1 API, C2-T2 screens). Shapes mirror
+// backend/app/Modules/Catalog/Http/Resources/.
+
+export interface PriceRecord {
+  id: number;
+  unit_price: string;
+  effective_from: string | null;
+  effective_to: string | null;
+  recorded_by: number | null;
+}
+
+export interface Examination {
+  id: number;
+  code: string;
+  name: string;
+  description: string | null;
+  specimen_type: string | null;
+  preparation_instructions: string | null;
+  unit_price: string;
+  price_at_now: string | null;
+  is_orderable_now: boolean;
+  unit: string | null;
+  reference_range: string | null;
+  critical_threshold: string | null;
+  is_active: boolean;
+  created_at: string | null;
+  updated_at: string | null;
+  price_records?: PriceRecord[];
+}
+
+export interface PackageComponent {
+  examination_id: number;
+  examination_code: string | null;
+  examination_name: string | null;
+  quantity: number;
+}
+
+export interface PackageVersion {
+  id: number;
+  version_number: number;
+  effective_from: string | null;
+  effective_to: string | null;
+  created_by: number | null;
+  components: PackageComponent[];
+}
+
+export interface CatalogPackage {
+  id: number;
+  code: string;
+  name: string;
+  description: string | null;
+  unit_price: string;
+  price_at_now: string | null;
+  is_orderable_now: boolean;
+  is_active: boolean;
+  effective_from: string | null;
+  effective_to: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  price_records?: PriceRecord[];
+  versions?: PackageVersion[];
+}
+
+export interface PackageComponentPayload {
+  examination_id: number;
+  quantity?: number;
+}
+
+export interface CreateExaminationPayload {
+  code: string;
+  name: string;
+  description?: string | null;
+  specimen_type?: string | null;
+  preparation_instructions?: string | null;
+  unit_price: string;
+  unit?: string | null;
+  is_active?: boolean;
+  effective_from?: string | null;
+}
+
+export interface UpdateExaminationPayload {
+  code?: string;
+  name?: string;
+  description?: string | null;
+  specimen_type?: string | null;
+  preparation_instructions?: string | null;
+  unit_price?: string;
+  unit?: string | null;
+  is_active?: boolean;
+}
+
+export interface RecordPricePayload {
+  unit_price: string;
+  effective_from?: string | null;
+  effective_to?: string | null;
+}
+
+export interface CreatePackagePayload {
+  code: string;
+  name: string;
+  description?: string | null;
+  unit_price: string;
+  is_active?: boolean;
+  effective_from?: string | null;
+  effective_to?: string | null;
+  version_effective_from?: string | null;
+  version_effective_to?: string | null;
+  components: PackageComponentPayload[];
+}
+
+export interface UpdatePackagePayload {
+  code?: string;
+  name?: string;
+  description?: string | null;
+  unit_price?: string;
+  is_active?: boolean;
+  effective_from?: string | null;
+  effective_to?: string | null;
+}
+
+export interface CreatePackageVersionPayload {
+  effective_from?: string | null;
+  effective_to?: string | null;
+  components: PackageComponentPayload[];
+}

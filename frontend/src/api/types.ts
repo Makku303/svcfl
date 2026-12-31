@@ -102,6 +102,29 @@ export interface SpecimenWorklistItem {
   } | null;
 }
 
+export interface ResultEntry {
+  id: number;
+  ordered_examination_id: number;
+  value: string | null;
+  unit: string | null;
+  flag: string | null;
+  validation_status: string;
+  validation_flags: Array<{
+    code: string;
+    field: string;
+    message: string;
+  }>;
+  metadata_missing: boolean;
+  clinical_metadata_snapshot: Record<string, unknown>;
+  status: string;
+  entry_source: string;
+  entered_by: {
+    id: number;
+    name: string;
+  } | number;
+  entered_at: string | null;
+}
+
 export type SearchMode = 'patient_id' | 'visit_number' | 'name_dob';
 
 export interface PatientSearchParams {

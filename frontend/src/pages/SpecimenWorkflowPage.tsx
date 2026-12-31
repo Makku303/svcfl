@@ -7,6 +7,7 @@ import {
   recollectSpecimen,
   type SpecimenStatusFilter,
 } from '../api/specimens';
+import { enterResult } from '../api/results';
 import { getErrorMessage, getFieldErrors } from '../api/errors';
 import type { SpecimenWorklistItem } from '../api/types';
 import { hasPermission, useAuth } from '../auth/useAuth';
@@ -69,6 +70,10 @@ export default function SpecimenWorkflowPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [resultValue, setResultValue] = useState('');
+  const [resultUnit, setResultUnit] = useState('');
+  const [resultFlag, setResultFlag] = useState('');
+  const [showResultReview, setShowResultReview] = useState(false);
 
   const worklist = useQuery({
     queryKey: ['specimen-worklist', activeStatus, search],
@@ -89,6 +94,10 @@ export default function SpecimenWorkflowPage() {
     setFirstName(item.patient?.first_name ?? '');
     setLastName(item.patient?.last_name ?? '');
     setDateOfBirth(item.patient?.date_of_birth ?? '');
+    setResultValue('');
+    setResultUnit('');
+    setResultFlag('');
+    setShowResultReview(false);
     setFieldErrors({});
     setActionError(null);
     setActionSuccess(null);
@@ -102,6 +111,10 @@ export default function SpecimenWorkflowPage() {
     setFirstName('');
     setLastName('');
     setDateOfBirth('');
+    setResultValue('');
+    setResultUnit('');
+    setResultFlag('');
+    setShowResultReview(false);
     setFieldErrors({});
     setActionError(null);
   }
@@ -162,6 +175,61 @@ export default function SpecimenWorkflowPage() {
       setActionSuccess(null);
     },
   });
+
+  const enterResultMutation = useMutation({
+    mutationFn: () => {
+      if (!selected?.examination) {
+        throw new Error('Select a bench work item with an ordered examination.');
+      }
+      return enterResult(selected.examination.id, {
+        value: resultValue.trim(),
+        unit: resultUnit.trim() || null,
+        flag: resultFlag.trim() || null,
+      });
+    },
+    onSuccess: (result) => {
+      setShowResultReview(false);
+      setFieldErrors({});
+      if (result.validation_status !== 'valid') {
+        const corrections = result.validation_flags
+          .map((validationFlag) => validationFlag.message)
+          .filter(Boolean)
+          .join(' ');
+        setActionError(
+          `Draft saved with validation status "${result.validation_status}". ${corrections || 'Review the entry and configured metadata before submission for review.'} It has not been released.`,
+        );
+        setActionSuccess(null);
+      } else {
+        setActionError(null);
+        setActionSuccess(
+          `Result entry saved as ${result.status}. It has not been released or authorized.`,
+        );
+      }
+      void queryClient.invalidateQueries({ queryKey: ['specimen-worklist'] });
+    },
+    onError: (error) => {
+      setFieldErrors(getFieldErrors(error));
+      setActionError(getErrorMessage(error));
+      setActionSuccess(null);
+    },
+  });
+
+  function reviewResultEntry(event: FormEvent) {
+    event.preventDefault();
+    setFieldErrors({});
+    setActionError(null);
+    setActionSuccess(null);
+
+    if (!selected?.examination) {
+      setActionError('Select a bench work item before entering a result.');
+      return;
+    }
+    if (resultValue.trim() === '') {
+      setFieldErrors({ value: ['Enter a result value before review.'] });
+      return;
+    }
+    setShowResultReview(true);
+  }
 
   function handleConfirm(event: FormEvent) {
     event.preventDefault();
@@ -393,6 +461,121 @@ export default function SpecimenWorkflowPage() {
                 : ''}
             </p>
             <p><strong>{worklistAction(selected)}</strong></p>
+            {canBench && selected.examination ? (
+              showResultReview ? (
+                <section aria-labelledby="result-review-heading">
+                  <h3 id="result-review-heading">Review result entry</h3>
+                  <p>Confirm the values below before saving the draft. Saving an entry does not release or authorize it.</p>
+                  <dl className="summary-grid summary-grid--compact">
+                    <div>
+                      <dt>Examination</dt>
+                      <dd>{selected.examination.description ?? 'Ordered examination'}</dd>
+                    </div>
+                    <div>
+                      <dt>Value</dt>
+                      <dd>{resultValue}</dd>
+                    </div>
+                    {resultUnit ? (
+                      <div>
+                        <dt>Unit</dt>
+                        <dd>{resultUnit}</dd>
+                      </div>
+                    ) : null}
+                    {resultFlag ? (
+                      <div>
+                        <dt>Flag</dt>
+                        <dd>{resultFlag}</dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                  <div className="button-row">
+                    <button
+                      type="button"
+                      className="btn btn--primary"
+                      disabled={enterResultMutation.isPending}
+                      onClick={() => enterResultMutation.mutate()}
+                    >
+                      {enterResultMutation.isPending ? 'Saving draft…' : 'Submit draft entry'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--secondary"
+                      disabled={enterResultMutation.isPending}
+                      onClick={() => setShowResultReview(false)}
+                    >
+                      Edit entry
+                    </button>
+                  </div>
+                </section>
+              ) : (
+                <form onSubmit={reviewResultEntry}>
+                  <h3>Enter result</h3>
+                  <p className="field__hint">
+                    Enter only the result for this ordered examination. The server applies configured metadata and provenance.
+                  </p>
+                  <div className="field-row">
+                    <div className="field">
+                      <label htmlFor="result-value">Result value</label>
+                      <input
+                        id="result-value"
+                        value={resultValue}
+                        onChange={(event) => setResultValue(event.target.value)}
+                        aria-invalid={Boolean(fieldErrors.value)}
+                        aria-describedby={fieldErrors.value ? 'result-value-error' : undefined}
+                        maxLength={65535}
+                      />
+                      {fieldErrors.value ? (
+                        <p id="result-value-error" className="field__error">
+                          {fieldErrors.value.join(' ')}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="field">
+                      <label htmlFor="result-unit">Unit</label>
+                      <input
+                        id="result-unit"
+                        value={resultUnit}
+                        onChange={(event) => setResultUnit(event.target.value)}
+                        aria-invalid={Boolean(fieldErrors.unit)}
+                        aria-describedby={fieldErrors.unit ? 'result-unit-error' : undefined}
+                        maxLength={255}
+                      />
+                      {fieldErrors.unit ? (
+                        <p id="result-unit-error" className="field__error">
+                          {fieldErrors.unit.join(' ')}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="field">
+                      <label htmlFor="result-flag">Flag</label>
+                      <input
+                        id="result-flag"
+                        value={resultFlag}
+                        onChange={(event) => setResultFlag(event.target.value)}
+                        aria-invalid={Boolean(fieldErrors.flag)}
+                        aria-describedby={fieldErrors.flag ? 'result-flag-error' : undefined}
+                        maxLength={255}
+                      />
+                      {fieldErrors.flag ? (
+                        <p id="result-flag-error" className="field__error">
+                          {fieldErrors.flag.join(' ')}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                  {fieldErrors.ordered_examination_id ? (
+                    <p className="field__error">
+                      {fieldErrors.ordered_examination_id.join(' ')}
+                    </p>
+                  ) : null}
+                  <div className="button-row">
+                    <button type="submit" className="btn btn--primary">
+                      Review entry
+                    </button>
+                  </div>
+                </form>
+              )
+            ) : null}
             <div className="button-row">
               <button
                 type="button"

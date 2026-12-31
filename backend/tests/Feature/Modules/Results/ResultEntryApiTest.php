@@ -2,10 +2,13 @@
 
 namespace Tests\Feature\Modules\Results;
 
+use App\Modules\IdentityAccess\Enums\AuditAction;
 use App\Modules\IdentityAccess\Enums\RoleName;
+use App\Modules\IdentityAccess\Models\AuditEvent;
 use App\Modules\IdentityAccess\Models\Role;
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\Orders\Models\OrderedExamination;
+use App\Modules\Results\Models\Result;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
@@ -65,9 +68,19 @@ class ResultEntryApiTest extends TestCase
         ];
 
         $this->postJson('/api/v1/results', $payload)->assertCreated();
+
+        $auditCount = AuditEvent::query()
+            ->where('action', AuditAction::ResultEntered->value)
+            ->count();
+
         $this->postJson('/api/v1/results', $payload)
             ->assertStatus(422)
             ->assertJsonValidationErrors('ordered_examination_id');
+
+        $this->assertSame($auditCount, AuditEvent::query()
+            ->where('action', AuditAction::ResultEntered->value)
+            ->count());
+        $this->assertSame(1, Result::query()->where('ordered_examination_id', $workItem->id)->count());
     }
 
     public function test_unauthorized_actor_cannot_enter_a_result(): void
@@ -82,5 +95,49 @@ class ResultEntryApiTest extends TestCase
             'ordered_examination_id' => $workItem->id,
             'value' => '5.4',
         ])->assertForbidden();
+
+        $this->assertSame(0, Result::query()->where('ordered_examination_id', $workItem->id)->count());
+        $this->assertSame(0, AuditEvent::query()
+            ->where('action', AuditAction::ResultEntered->value)
+            ->count());
+    }
+
+    public function test_unauthenticated_actor_cannot_enter_a_result(): void
+    {
+        $workItem = OrderedExamination::factory()->create();
+
+        $this->postJson('/api/v1/results', [
+            'ordered_examination_id' => $workItem->id,
+            'value' => '5.4',
+        ])->assertUnauthorized();
+
+        $this->assertSame(0, Result::query()->where('ordered_examination_id', $workItem->id)->count());
+    }
+
+    public function test_successful_entry_is_attributed_to_the_authenticated_actor(): void
+    {
+        $actor = $this->makeBenchUser();
+        $workItem = OrderedExamination::factory()->create();
+
+        Sanctum::actingAs($actor);
+
+        $response = $this->postJson('/api/v1/results', [
+            'ordered_examination_id' => $workItem->id,
+            'value' => '5.4',
+        ]);
+
+        $response->assertCreated();
+
+        $resultId = $response->json('result.id');
+        $event = AuditEvent::query()
+            ->where('action', AuditAction::ResultEntered->value)
+            ->where('entity_type', Result::class)
+            ->where('entity_id', $resultId)
+            ->sole();
+
+        $this->assertSame($actor->id, $event->actor_id);
+        $this->assertSame($workItem->id, $event->details['ordered_examination_id']);
+        $this->assertSame('manual', $event->details['entry_source']);
+        $this->assertArrayNotHasKey('value', $event->details);
     }
 }

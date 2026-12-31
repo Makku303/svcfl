@@ -223,4 +223,93 @@ class ResultEntryApiTest extends TestCase
         $this->postJson("/api/v1/results/{$resultId}/authorize")
             ->assertStatus(422);
     }
+
+    public function test_reviewable_result_api_is_role_restricted(): void
+    {
+        $cashier = Role::query()->where('name', RoleName::Cashier->value)->firstOrFail();
+        $actor = User::factory()->create(['role_id' => $cashier->id]);
+
+        Sanctum::actingAs($actor);
+
+        $this->getJson('/api/v1/results')
+            ->assertForbidden();
+    }
+
+    public function test_reviewer_and_authorizer_can_read_reviewable_result_details(): void
+    {
+        $entrant = $this->makeBenchUser();
+        $reviewerRole = Role::query()->where('name', RoleName::ResultReviewer->value)->firstOrFail();
+        $reviewer = User::factory()->create(['role_id' => $reviewerRole->id]);
+        $workItem = OrderedExamination::factory()->create([
+            'status' => OrderedExaminationStatus::InProgress,
+        ]);
+
+        Sanctum::actingAs($entrant);
+        $entry = $this->postJson('/api/v1/results', [
+            'ordered_examination_id' => $workItem->id,
+            'value' => '5.4',
+        ]);
+        $entry->assertCreated();
+        $resultId = $entry->json('result.id');
+        $this->postJson("/api/v1/results/{$resultId}/submit-for-review")
+            ->assertOk();
+
+        Sanctum::actingAs($reviewer);
+
+        $this->getJson('/api/v1/results')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $resultId]);
+
+        $this->getJson("/api/v1/results/{$resultId}")
+            ->assertOk()
+            ->assertJsonPath('result.id', $resultId)
+            ->assertJsonPath('result.status', 'entered')
+            ->assertJsonPath('result.validation_status', 'missing_metadata');
+    }
+
+    public function test_concurrent_authorization_by_different_actors_is_denied(): void
+    {
+        $entrant = $this->makeBenchUser();
+        $firstAuthorizerRole = Role::query()->where('name', RoleName::ResultAuthorizer->value)->firstOrFail();
+        $firstAuthorizer = User::factory()->create(['role_id' => $firstAuthorizerRole->id]);
+        $secondAuthorizer = User::factory()->create(['role_id' => $firstAuthorizerRole->id]);
+        $examination = Examination::factory()->create([
+            'reference_range' => '4.0-10.0',
+            'unit' => null,
+        ]);
+        $approver = User::factory()->create([
+            'role_id' => Role::query()->where('name', RoleName::CatalogAdministrator->value)->firstOrFail()->id,
+        ]);
+        ExaminationClinicalMetadataApproval::factory()->create([
+            'examination_id' => $examination->id,
+            'field_name' => 'reference_range',
+            'value_hash' => ExaminationClinicalMetadataApproval::hashValue('4.0-10.0'),
+            'source' => 'Approved LIS protocol',
+            'approver_id' => $approver->id,
+            'effective_from' => now()->subDay(),
+            'effective_to' => null,
+        ]);
+        $workItem = OrderedExamination::factory()->create([
+            'status' => OrderedExaminationStatus::InProgress,
+            'examination_id' => $examination->id,
+        ]);
+
+        Sanctum::actingAs($entrant);
+        $entry = $this->postJson('/api/v1/results', [
+            'ordered_examination_id' => $workItem->id,
+            'value' => '5.4',
+        ]);
+        $entry->assertCreated();
+        $resultId = $entry->json('result.id');
+        $this->postJson("/api/v1/results/{$resultId}/submit-for-review")
+            ->assertOk();
+
+        Sanctum::actingAs($firstAuthorizer);
+        $this->postJson("/api/v1/results/{$resultId}/authorize")
+            ->assertOk();
+
+        Sanctum::actingAs($secondAuthorizer);
+        $this->postJson("/api/v1/results/{$resultId}/authorize")
+            ->assertStatus(409);
+    }
 }

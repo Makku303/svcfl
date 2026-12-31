@@ -19,6 +19,44 @@ class ResultController extends Controller
         protected ManageResultWorkflowService $workflow,
     ) {}
 
+    public function index(Request $request): JsonResponse
+    {
+        $actor = $request->user();
+        if (! $actor->hasPermissionTo(PermissionName::ReviewResults)
+            && ! $actor->hasPermissionTo(PermissionName::AuthorizeResults)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        $results = Result::query()
+            ->with([
+                'orderedExamination.examination',
+                'enteredBy',
+                'authorizedBy',
+                'reviews.reviewer',
+            ])
+            ->whereIn('status', ['entered', 'needs_review'])
+            ->orderByRaw("CASE WHEN status = 'entered' THEN 0 ELSE 1 END")
+            ->orderBy('entered_at')
+            ->get();
+
+        return response()->json([
+            'results' => $results->map(fn (Result $result) => $this->serialize($result)),
+        ]);
+    }
+
+    public function show(Request $request, Result $result): JsonResponse
+    {
+        $actor = $request->user();
+        if (! $actor->hasPermissionTo(PermissionName::ReviewResults)
+            && ! $actor->hasPermissionTo(PermissionName::AuthorizeResults)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        return response()->json([
+            'result' => $this->serialize($result),
+        ]);
+    }
+
     public function store(StoreResultRequest $request, ?OrderedExamination $orderedExamination = null): JsonResponse
     {
         $validated = $request->validated();
@@ -108,6 +146,15 @@ class ResultController extends Controller
         return [
             'id' => $result->id,
             'ordered_examination_id' => $result->ordered_examination_id,
+            'ordered_examination' => $result->orderedExamination === null ? null : [
+                'id' => $result->orderedExamination->id,
+                'description_snapshot' => $result->orderedExamination->description_snapshot,
+                'examination' => $result->orderedExamination->examination === null ? null : [
+                    'id' => $result->orderedExamination->examination->id,
+                    'code' => $result->orderedExamination->examination->code,
+                    'name' => $result->orderedExamination->examination->name,
+                ],
+            ],
             'value' => $result->value,
             'unit' => $result->unit,
             'flag' => $result->flag,

@@ -6,6 +6,7 @@ import CheckInPage from './pages/CheckInPage';
 import LoginPage from './pages/LoginPage';
 import VisitSummaryPage from './pages/VisitSummaryPage';
 import SpecimenWorkflowPage from './pages/SpecimenWorkflowPage';
+import ReviewerPage from './pages/ReviewerPage';
 
 export default function App() {
   return (
@@ -66,6 +67,18 @@ export default function App() {
             deniedAction="collect or receive specimens"
           >
             <SpecimenWorkflowPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/results/review"
+        element={
+          <ProtectedRoute
+            anyPermissions={['review_results', 'authorize_results']}
+            areaLabel="result review"
+            deniedAction="review or authorize results"
+          >
+            <ReviewerPage />
           </ProtectedRoute>
         }
       />

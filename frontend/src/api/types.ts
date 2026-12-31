@@ -116,13 +116,36 @@ export interface ResultEntry {
   }>;
   metadata_missing: boolean;
   clinical_metadata_snapshot: Record<string, unknown>;
+  metadata_snapshot_at?: string | null;
   status: string;
   entry_source: string;
   entered_by: {
     id: number;
     name: string;
-  } | number;
+  } | number | null;
   entered_at: string | null;
+  authorized_by?: number | null;
+  authorized_at?: string | null;
+  reviewed_at?: string | null;
+  ordered_examination?: {
+    id: number;
+    description_snapshot: string | null;
+    examination: {
+      id: number;
+      code: string;
+      name: string;
+    } | null;
+  } | null;
+  reviews?: ResultReview[];
+}
+
+export interface ResultReview {
+  id: number;
+  reviewer_id: number;
+  reviewer_name: string | null;
+  decision: string;
+  reason: string | null;
+  reviewed_at: string | null;
 }
 
 export type SearchMode = 'patient_id' | 'visit_number' | 'name_dob';

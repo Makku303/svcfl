@@ -14,6 +14,9 @@ export default function Header() {
     hasPermission(user, 'reject_specimens') ||
     hasPermission(user, 'recollect_specimens') ||
     hasPermission(user, 'enter_results');
+  const canOpenReviewer =
+    hasPermission(user, 'review_results') ||
+    hasPermission(user, 'authorize_results');
 
   async function handleLogout() {
     await logout();
@@ -24,11 +27,12 @@ export default function Header() {
     <header className="app-header">
       <div className="app-header__inner">
         <span className="app-header__title">SVCFL Laboratory</span>
-        {user && (canBrowseCatalog || canOpenCashier || canOpenSpecimens) ? (
+        {user && (canBrowseCatalog || canOpenCashier || canOpenSpecimens || canOpenReviewer) ? (
           <nav aria-label="Primary" className="app-header__nav">
             {canBrowseCatalog ? <Link to="/catalog">Catalog</Link> : null}
             {canOpenCashier ? <Link to="/cashier">Cashier</Link> : null}
             {canOpenSpecimens ? <Link to="/specimens">Specimens</Link> : null}
+            {canOpenReviewer ? <Link to="/results/review">Review results</Link> : null}
           </nav>
         ) : null}
         {user ? (

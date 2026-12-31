@@ -39,6 +39,8 @@ enum AuditAction: string
     case VisitCancelled = 'visit.cancelled';
 
     // Orders and work items (B3-T1)
+    case OrderPlaced = 'order.placed';
+    case OrderOverlapDecisionRecorded = 'order.overlap_decision_recorded';
     case OrderStartedProgress = 'order.started_progress';
     case OrderCompleted = 'order.completed';
     case OrderCancelled = 'order.cancelled';
@@ -47,16 +49,23 @@ enum AuditAction: string
     case OrderedExaminationCompleted = 'ordered_examination.completed';
 
     // Payments (B3-T1)
+    case PaymentPosted = 'payment.posted';
+    case PaymentRefunded = 'payment.refunded';
+    case PaymentAdjusted = 'payment.adjusted';
     case PaymentReversed = 'payment.reversed';
 
     // Specimens (B3-T1)
+    case SpecimenCreated = 'specimen.created';
     case SpecimenCollected = 'specimen.collected';
     case SpecimenReceived = 'specimen.received';
+    case SpecimenRouted = 'specimen.routed';
     case SpecimenStartedProcessing = 'specimen.started_processing';
     case SpecimenCompleted = 'specimen.completed';
     case SpecimenRejected = 'specimen.rejected';
     case SpecimenRecollectionRequired = 'specimen.recollection_required';
     case SpecimenRecollected = 'specimen.recollected';
+    case SpecimenLabelPrinted = 'specimen.label_printed';
+    case SpecimenLabelPrintFailed = 'specimen.label_print_failed';
 
     // Results (B3-T1)
     case ResultSubmittedForReview = 'result.submitted_for_review';

@@ -4,6 +4,7 @@ namespace App\Modules\Shared\Exceptions;
 
 use BackedEnum;
 use Exception;
+use Illuminate\Http\JsonResponse;
 
 /**
  * Explicit conflict for a disallowed workflow transition (B2-T2, A1-D03).
@@ -42,12 +43,12 @@ class InvalidWorkflowTransitionException extends Exception
         ));
     }
 
-    public function render(): array
+    public function render(): JsonResponse
     {
-        return [
+        return response()->json([
             'message' => $this->getMessage(),
             'status' => 409,
-        ];
+        ], 409);
     }
 
     public function status(): int

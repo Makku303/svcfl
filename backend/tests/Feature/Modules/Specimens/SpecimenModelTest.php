@@ -3,6 +3,7 @@
 namespace Tests\Feature\Modules\Specimens;
 
 use App\Modules\Orders\Models\OrderedExamination;
+use App\Modules\Specimens\Enums\SpecimenRejectionReason;
 use App\Modules\Specimens\Models\Specimen;
 use App\Modules\Specimens\Models\SpecimenEvent;
 use Illuminate\Database\QueryException;
@@ -61,7 +62,7 @@ class SpecimenModelTest extends TestCase
     {
         $rejected = Specimen::factory()->create([
             'status' => 'rejected',
-            'rejection_reason' => 'insufficient volume',
+            'rejection_reason_code' => SpecimenRejectionReason::InsufficientQuantity,
         ]);
         $recollection = Specimen::factory()->create([
             'ordered_examination_id' => $rejected->ordered_examination_id,

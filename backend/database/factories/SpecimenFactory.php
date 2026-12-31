@@ -33,7 +33,8 @@ class SpecimenFactory extends Factory
             'rejected_at' => null,
             'recollection_required_at' => null,
             'replaces_specimen_id' => null,
-            'rejection_reason' => null,
+            'rejection_reason_code' => null,
+            'rejection_reason_detail' => null,
         ];
     }
 }

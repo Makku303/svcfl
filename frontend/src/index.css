@@ -374,6 +374,23 @@ a {
   font-size: 0.9rem;
 }
 
+.worklist-search {
+  display: flex;
+  align-items: flex-end;
+  gap: 1rem;
+  margin: 1rem 0;
+  flex-wrap: wrap;
+}
+
+.worklist-search .field {
+  flex: 1 1 320px;
+  margin-bottom: 0;
+}
+
+.worklist-search .button-row {
+  margin: 0 0 0.1rem;
+}
+
 .confirm-box {
   border: 2px solid var(--accent);
   border-radius: 8px;

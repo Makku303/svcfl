@@ -1,9 +1,11 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 import ProtectedRoute from './components/ProtectedRoute';
 import CatalogPage from './pages/CatalogPage';
+import CashierPage from './pages/CashierPage';
 import CheckInPage from './pages/CheckInPage';
 import LoginPage from './pages/LoginPage';
 import VisitSummaryPage from './pages/VisitSummaryPage';
+import SpecimenWorkflowPage from './pages/SpecimenWorkflowPage';
 
 export default function App() {
   return (
@@ -34,6 +36,36 @@ export default function App() {
             deniedAction="browse the catalog"
           >
             <CatalogPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/cashier"
+        element={
+          <ProtectedRoute
+            permission="post_payments"
+            areaLabel="cashier"
+            deniedAction="post payments"
+          >
+            <CashierPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/specimens"
+        element={
+          <ProtectedRoute
+            anyPermissions={[
+              'collect_specimens',
+              'receive_specimens',
+              'reject_specimens',
+              'recollect_specimens',
+              'enter_results',
+            ]}
+            areaLabel="specimen collection and receiving"
+            deniedAction="collect or receive specimens"
+          >
+            <SpecimenWorkflowPage />
           </ProtectedRoute>
         }
       />

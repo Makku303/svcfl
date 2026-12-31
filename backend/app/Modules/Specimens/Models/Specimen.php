@@ -4,6 +4,7 @@ namespace App\Modules\Specimens\Models;
 
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\Orders\Models\OrderedExamination;
+use App\Modules\Specimens\Enums\SpecimenRejectionReason;
 use App\Modules\Specimens\Enums\SpecimenStatus;
 use Database\Factories\SpecimenFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -19,10 +20,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * derivable. accession_number and barcode_identifier are unique;
  * the barcode is opaque and encodes no demographics (A1-D05).
  * replaces_specimen_id links a recollection to the rejected or
- * replaced specimen (A1-D05). rejection_reason is a free nullable
- * string — the approved reason list is gated (A1-D05). status is a
- * SpecimenStatus enum (B2-T2, A1-D03); transitions are enforced by
- * ManageSpecimenWorkflowService, never by direct status edits.
+ * replaced specimen (A1-D05). Rejection reasons use the approved
+ * coded list; only "other" carries free-text detail. Status transitions
+ * are enforced by ManageSpecimenWorkflowService, never direct edits.
  */
 class Specimen extends Model
 {
@@ -42,7 +42,8 @@ class Specimen extends Model
         'rejected_at',
         'recollection_required_at',
         'replaces_specimen_id',
-        'rejection_reason',
+        'rejection_reason_code',
+        'rejection_reason_detail',
     ];
 
     protected static function newFactory(): SpecimenFactory
@@ -56,6 +57,7 @@ class Specimen extends Model
             'collected_at' => 'datetime',
             'received_at' => 'datetime',
             'status' => SpecimenStatus::class,
+            'rejection_reason_code' => SpecimenRejectionReason::class,
             'rejected_at' => 'datetime',
             'recollection_required_at' => 'datetime',
         ];

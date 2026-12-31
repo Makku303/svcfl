@@ -229,7 +229,8 @@ class QueryPerformanceAndIntegritySafeguardsTest extends TestCase
         $this->insertRaw('specimens', Specimen::factory()->make(), [
             'status' => 'recollection_required',
             'recollection_required_at' => null,
-            'rejection_reason' => null,
+            'rejection_reason_code' => null,
+            'rejection_reason_detail' => null,
         ]);
     }
 

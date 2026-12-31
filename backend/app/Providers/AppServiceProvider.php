@@ -9,6 +9,8 @@ use App\Modules\Catalog\Policies\PackagePolicy;
 use App\Modules\IdentityAccess\Listeners\RecordIdentityAccessAuditEvent;
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\IdentityAccess\Policies\UserPolicy;
+use App\Modules\Orders\Models\Payment;
+use App\Modules\Orders\Policies\PaymentPolicy;
 use App\Modules\PatientRegistry\Models\Patient;
 use App\Modules\PatientRegistry\Policies\PatientPolicy;
 use Illuminate\Auth\Notifications\ResetPassword;
@@ -38,6 +40,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::policy(Patient::class, PatientPolicy::class);
         Gate::policy(Examination::class, ExaminationPolicy::class);
         Gate::policy(Package::class, PackagePolicy::class);
+        Gate::policy(Payment::class, PaymentPolicy::class);
 
         // B1-T3: persist append-only audit events for identity/access
         // changes. Synchronous by design so audit writes share the

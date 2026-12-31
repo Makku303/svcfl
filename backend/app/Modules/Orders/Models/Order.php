@@ -27,6 +27,8 @@ class Order extends Model
     protected $fillable = [
         'visit_id',
         'order_number',
+        'idempotency_key',
+        'idempotency_payload_hash',
         'ordered_by',
         'source',
         'status',
@@ -65,6 +67,11 @@ class Order extends Model
     public function orderedExaminations(): HasMany
     {
         return $this->hasMany(OrderedExamination::class, 'order_id');
+    }
+
+    public function overlapDecisions(): HasMany
+    {
+        return $this->hasMany(OrderOverlapDecision::class, 'order_id');
     }
 
     public function payments(): HasMany

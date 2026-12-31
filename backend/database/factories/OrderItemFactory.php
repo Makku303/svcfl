@@ -18,6 +18,7 @@ class OrderItemFactory extends Factory
     public function definition(): array
     {
         $examination = Examination::factory();
+        $unitPrice = fake()->randomFloat(2, 10, 500);
 
         return [
             'order_id' => Order::factory(),
@@ -25,9 +26,9 @@ class OrderItemFactory extends Factory
             'examination_id' => $examination,
             'package_id' => null,
             'description_snapshot' => fake()->sentence(),
-            'unit_price_snapshot' => fake()->randomFloat(2, 10, 500),
+            'unit_price_snapshot' => $unitPrice,
             'quantity' => 1,
-            'line_total_snapshot' => null,
+            'line_total_snapshot' => $unitPrice,
         ];
     }
 

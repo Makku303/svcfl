@@ -5,6 +5,7 @@ namespace App\Modules\Orders\Models;
 use App\Modules\Catalog\Models\Examination;
 use App\Modules\Catalog\Models\Package;
 use App\Modules\Catalog\Models\PackageItem;
+use App\Modules\Catalog\Models\PackageVersion;
 use App\Modules\Orders\Enums\OrderedExaminationStatus;
 use App\Modules\Results\Models\Result;
 use App\Modules\Specimens\Models\Specimen;
@@ -36,6 +37,7 @@ class OrderedExamination extends Model
         'order_item_id',
         'examination_id',
         'package_id',
+        'package_version_id',
         'package_item_id',
         'description_snapshot',
         'specimen_type_snapshot',
@@ -80,6 +82,11 @@ class OrderedExamination extends Model
     public function packageItem(): BelongsTo
     {
         return $this->belongsTo(PackageItem::class, 'package_item_id');
+    }
+
+    public function packageVersion(): BelongsTo
+    {
+        return $this->belongsTo(PackageVersion::class, 'package_version_id');
     }
 
     public function specimens(): HasMany

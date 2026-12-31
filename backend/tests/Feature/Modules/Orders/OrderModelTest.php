@@ -12,6 +12,7 @@ use App\Modules\Orders\Models\PaymentItem;
 use App\Modules\Visits\Models\Visit;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class OrderModelTest extends TestCase
@@ -20,11 +21,13 @@ class OrderModelTest extends TestCase
 
     public function test_order_belongs_to_visit_and_visit_has_many_orders(): void
     {
-        $order = Order::factory()->create();
+        $order = Order::factory()->create(['source' => 'walk_in']);
 
         $this->assertInstanceOf(Visit::class, $order->visit);
         $this->assertTrue($order->visit->orders->contains($order));
-        $this->assertNotNull($order->orderedBy);
+        $this->assertSame($order->ordered_by, $order->orderedBy->id);
+        $this->assertSame('walk_in', $order->source);
+        $this->assertNotNull($order->created_at);
     }
 
     public function test_order_with_nonexistent_visit_is_rejected(): void
@@ -91,6 +94,17 @@ class OrderModelTest extends TestCase
         ]);
     }
 
+    public function test_order_item_requires_a_line_total_snapshot(): void
+    {
+        $item = OrderItem::factory()->create();
+
+        $this->expectException(QueryException::class);
+
+        DB::table('order_items')
+            ->where('id', $item->id)
+            ->update(['line_total_snapshot' => null]);
+    }
+
     public function test_package_order_item_is_valid(): void
     {
         $item = OrderItem::factory()->forPackage()->create();
@@ -110,6 +124,7 @@ class OrderModelTest extends TestCase
             'examination_id' => $examination->id,
             'description_snapshot' => 'Original CBC',
             'unit_price_snapshot' => 250.00,
+            'line_total_snapshot' => 250.00,
         ]);
 
         $examination->update(['name' => 'Renamed CBC', 'unit_price' => 999.00]);
@@ -117,6 +132,27 @@ class OrderModelTest extends TestCase
         $fresh = $item->fresh();
         $this->assertSame('Original CBC', $fresh->description_snapshot);
         $this->assertSame('250.00', $fresh->unit_price_snapshot);
+    }
+
+    public function test_order_and_items_roll_back_together_when_order_creation_fails(): void
+    {
+        $orderNumber = 'ORD-ROLLBACK-0001';
+        $orderId = null;
+
+        try {
+            DB::transaction(function () use ($orderNumber, &$orderId): void {
+                $order = Order::factory()->create(['order_number' => $orderNumber]);
+                $orderId = $order->id;
+                OrderItem::factory()->create(['order_id' => $order->id]);
+
+                throw new \RuntimeException('Simulated order creation failure.');
+            });
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Simulated order creation failure.', $exception->getMessage());
+        }
+
+        $this->assertDatabaseMissing('orders', ['order_number' => $orderNumber]);
+        $this->assertDatabaseMissing('order_items', ['order_id' => $orderId]);
     }
 
     public function test_ordered_examination_snapshots_survive_catalog_edits(): void

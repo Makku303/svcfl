@@ -4,6 +4,16 @@ import { hasPermission, useAuth } from '../auth/useAuth';
 export default function Header() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const canBrowseCatalog =
+    hasPermission(user, 'manage_catalog') || hasPermission(user, 'place_orders');
+  const canOpenCashier =
+    hasPermission(user, 'post_payments') || hasPermission(user, 'reverse_payments');
+  const canOpenSpecimens =
+    hasPermission(user, 'collect_specimens') ||
+    hasPermission(user, 'receive_specimens') ||
+    hasPermission(user, 'reject_specimens') ||
+    hasPermission(user, 'recollect_specimens') ||
+    hasPermission(user, 'enter_results');
 
   async function handleLogout() {
     await logout();
@@ -14,11 +24,11 @@ export default function Header() {
     <header className="app-header">
       <div className="app-header__inner">
         <span className="app-header__title">SVCFL Laboratory</span>
-        {user &&
-        (hasPermission(user, 'manage_catalog') ||
-          hasPermission(user, 'place_orders')) ? (
+        {user && (canBrowseCatalog || canOpenCashier || canOpenSpecimens) ? (
           <nav aria-label="Primary" className="app-header__nav">
-            <Link to="/catalog">Catalog</Link>
+            {canBrowseCatalog ? <Link to="/catalog">Catalog</Link> : null}
+            {canOpenCashier ? <Link to="/cashier">Cashier</Link> : null}
+            {canOpenSpecimens ? <Link to="/specimens">Specimens</Link> : null}
           </nav>
         ) : null}
         {user ? (

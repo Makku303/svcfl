@@ -23,6 +23,7 @@ class OrderedExaminationFactory extends Factory
             'order_item_id' => OrderItem::factory(),
             'examination_id' => Examination::factory(),
             'package_id' => null,
+            'package_version_id' => null,
             'package_item_id' => null,
             'description_snapshot' => fake()->sentence(),
             'specimen_type_snapshot' => fake()->randomElement(['blood', 'urine', 'serum']),

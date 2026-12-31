@@ -5,7 +5,10 @@ use App\Modules\Catalog\Http\Controllers\PackageController;
 use App\Modules\IdentityAccess\Http\Controllers\AuditEventController;
 use App\Modules\IdentityAccess\Http\Controllers\AuthController;
 use App\Modules\IdentityAccess\Http\Controllers\StaffAccountController;
+use App\Modules\Orders\Http\Controllers\OrderController;
+use App\Modules\Orders\Http\Controllers\PaymentController;
 use App\Modules\PatientRegistry\Http\Controllers\PatientController;
+use App\Modules\Specimens\Http\Controllers\SpecimenController;
 use App\Modules\Visits\Http\Controllers\VisitController;
 use Illuminate\Support\Facades\Route;
 
@@ -55,6 +58,21 @@ Route::prefix('v1')->group(function () {
         Route::post('/visits', [VisitController::class, 'store']);
         Route::get('/visits/{visit}', [VisitController::class, 'show']);
 
+        // Billable order placement (C3-T1): order lines snapshot the
+        // currently effective catalog prices and descriptions.
+        Route::post('/orders', [OrderController::class, 'store']);
+
+        // Cashier billing and payment transactions (C4-T2/C4-T3).
+        // Authorization is enforced by PaymentPolicy through Gate in
+        // ManagePaymentWorkflowService; payment state is independent
+        // of collection and laboratory workflows.
+        Route::get('/billing/orders', [PaymentController::class, 'billing']);
+        Route::post('/orders/{order:order_number}/payments', [PaymentController::class, 'store']);
+        Route::post('/payments/{payment}/reverse', [PaymentController::class, 'reverse']);
+        Route::post('/payments/{payment}/refund', [PaymentController::class, 'refund']);
+        Route::post('/payments/{payment}/adjustment', [PaymentController::class, 'adjust']);
+        Route::get('/payments/{payment}/receipt', [PaymentController::class, 'receipt']);
+
         // Catalog administration (C2-T1): examinations and packages
         // are distinct, separately priced entries. Prices are
         // effective-dated records; package composition is versioned.
@@ -80,5 +98,16 @@ Route::prefix('v1')->group(function () {
         Route::post('/catalog/packages/{package}/versions', [PackageController::class, 'storeVersion']);
         Route::post('/catalog/packages/{package}/deactivate', [PackageController::class, 'deactivate']);
         Route::post('/catalog/packages/{package}/reactivate', [PackageController::class, 'reactivate']);
+
+        // Specimen labeling (D1-T2): opaque identifiers, printable
+        // labels, and explicit print outcomes.
+        Route::get('/specimens/worklist', [SpecimenController::class, 'worklist']);
+        Route::post('/specimens/{specimen}/collect', [SpecimenController::class, 'collect']);
+        Route::post('/specimens/{specimen}/receive', [SpecimenController::class, 'receive']);
+        Route::post('/specimens/{specimen}/reject', [SpecimenController::class, 'reject']);
+        Route::post('/specimens/{specimen}/recollection-required', [SpecimenController::class, 'requireRecollection']);
+        Route::post('/specimens/{specimen}/recollect', [SpecimenController::class, 'recollect']);
+        Route::get('/specimens/{specimen}/label', [SpecimenController::class, 'label']);
+        Route::post('/specimens/{specimen}/label/print-outcome', [SpecimenController::class, 'recordPrintOutcome']);
     });
 });

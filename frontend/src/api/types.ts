@@ -65,6 +65,43 @@ export interface Visit {
   status_history?: VisitStatusHistoryEntry[];
 }
 
+export interface SpecimenWorklistItem {
+  id: number;
+  accession_number: string;
+  barcode_identifier: string;
+  specimen_type: string;
+  status: 'awaiting_collection' | 'collected' | 'received' | 'in_process' | 'completed' | 'rejected' | 'recollection_required';
+  status_label: string;
+  collected_at: string | null;
+  received_at: string | null;
+  rejected_at: string | null;
+  recollection_required_at: string | null;
+  rejection_reason_code: string | null;
+  rejection_reason_detail: string | null;
+  updated_at: string | null;
+  replacements?: Array<{
+    id: number;
+    accession_number: string;
+    barcode_identifier: string;
+    status: string;
+  }>;
+  patient: {
+    id: number;
+    first_name: string | null;
+    last_name: string | null;
+    date_of_birth: string | null;
+  } | null;
+  visit: {
+    id: number;
+    visit_number: string;
+  } | null;
+  examination: {
+    id: number;
+    description: string | null;
+    specimen_type: string | null;
+  } | null;
+}
+
 export type SearchMode = 'patient_id' | 'visit_number' | 'name_dob';
 
 export interface PatientSearchParams {
@@ -263,4 +300,82 @@ export interface CreatePackageVersionPayload {
   effective_from?: string | null;
   effective_to?: string | null;
   components: PackageComponentPayload[];
+}
+
+export interface BillingOrderItem {
+  id: number;
+  description_snapshot: string;
+  quantity: number;
+  line_total_snapshot: string;
+  paid_amount: string;
+  balance_due: string;
+}
+
+export interface PaymentAllocation {
+  order_item_id: number;
+  amount: string;
+}
+
+export interface BillingPayment {
+  id: number;
+  receipt_number?: string | null;
+  method?: string | null;
+  reference?: string | null;
+  amount?: string | null;
+  transaction_type?: string | null;
+  status?: string | null;
+  paid_at?: string | null;
+  created_at?: string | null;
+  allocations?: Array<{
+    order_item_id?: number;
+    description_snapshot?: string;
+    amount?: string;
+  }>;
+  [key: string]: unknown;
+}
+
+export interface BillingOrder {
+  order_number: string;
+  status: string;
+  items: BillingOrderItem[];
+  totals: {
+    charge_total: string;
+    paid_total: string;
+    balance_due: string;
+  };
+  payments: BillingPayment[];
+}
+
+export interface PaymentPostingPayload {
+  idempotency_key: string;
+  method: 'cash' | 'card';
+  reference: string;
+  allocations: PaymentAllocation[];
+}
+
+export interface PaymentAdjustmentPayload extends PaymentPostingPayload {
+  reason: string;
+}
+
+export interface PaymentReversalPayload {
+  reason: string;
+  reference: string;
+}
+
+export interface PaymentReceipt {
+  receipt_number?: string | null;
+  order_number?: string | null;
+  payment_id?: number | null;
+  method?: string | null;
+  reference?: string | null;
+  amount?: string | null;
+  status?: string | null;
+  issued_at?: string | null;
+  cashier_name?: string | null;
+  items?: Array<{
+    description?: string;
+    quantity?: number;
+    amount?: string;
+  }>;
+  [key: string]: unknown;
 }

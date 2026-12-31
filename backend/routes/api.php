@@ -116,5 +116,9 @@ Route::prefix('v1')->group(function () {
         // actor, timestamp, source, validation status or snapshot data.
         Route::post('/results', [ResultController::class, 'store']);
         Route::post('/ordered-examinations/{orderedExamination}/results', [ResultController::class, 'store']);
+        Route::post('/results/{result}/submit-for-review', [ResultController::class, 'submitForReview']);
+        Route::post('/results/{result}/request-changes', [ResultController::class, 'requestChanges']);
+        Route::post('/results/{result}/authorize', [ResultController::class, 'authorize']);
+        Route::get('/results/{result}/reviews', [ResultController::class, 'reviews']);
     });
 });

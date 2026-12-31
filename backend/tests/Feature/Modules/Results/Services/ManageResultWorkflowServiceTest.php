@@ -162,6 +162,49 @@ class ManageResultWorkflowServiceTest extends TestCase
         $this->assertSame(ResultStatus::Entered, $result->fresh()->status);
     }
 
+    public function test_repeated_authorization_by_the_same_actor_is_a_noop(): void
+    {
+        $entrant = $this->makeUser(RoleName::BenchStaff);
+        $authorizer = $this->makeUser(RoleName::ResultAuthorizer);
+        $workItem = OrderedExamination::factory()->create(['status' => OrderedExaminationStatus::InProgress]);
+        $result = Result::factory()->create([
+            'ordered_examination_id' => $workItem->id,
+            'status' => ResultStatus::Entered,
+            'entered_by' => $entrant->id,
+            'value' => '5.4',
+            'validation_status' => 'valid',
+            'metadata_missing' => false,
+        ]);
+
+        $this->service->authorize($authorizer, $result);
+        $first = $result->fresh();
+        $this->service->authorize($authorizer, $first);
+
+        $this->assertSame(1, $first->fresh()->reviews()->where('decision', 'approved')->count());
+        $this->assertSame($authorizer->id, $first->fresh()->authorized_by);
+    }
+
+    public function test_authorization_by_a_different_actor_after_authorization_is_conflict(): void
+    {
+        $entrant = $this->makeUser(RoleName::BenchStaff);
+        $firstAuthorizer = $this->makeUser(RoleName::ResultAuthorizer);
+        $secondAuthorizer = $this->makeUser(RoleName::ResultAuthorizer);
+        $workItem = OrderedExamination::factory()->create(['status' => OrderedExaminationStatus::InProgress]);
+        $result = Result::factory()->create([
+            'ordered_examination_id' => $workItem->id,
+            'status' => ResultStatus::Entered,
+            'entered_by' => $entrant->id,
+            'value' => '5.4',
+            'validation_status' => 'valid',
+            'metadata_missing' => false,
+        ]);
+
+        $this->service->authorize($firstAuthorizer, $result);
+
+        $this->expectException(InvalidWorkflowTransitionException::class);
+        $this->service->authorize($secondAuthorizer, $result);
+    }
+
     public function test_amendment_is_denied_until_the_amend_permission_is_assigned(): void
     {
         $releaser = $this->makeUser(RoleName::ResultReleaseStaff);

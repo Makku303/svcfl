@@ -7,6 +7,7 @@ use App\Modules\IdentityAccess\Enums\AuditAction;
 use App\Modules\IdentityAccess\Enums\PermissionName;
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\IdentityAccess\Services\RecordAuditEventService;
+use App\Modules\Orders\Enums\OrderedExaminationStatus;
 use App\Modules\Orders\Models\OrderedExamination;
 use App\Modules\Orders\Services\ManageOrderWorkflowService;
 use App\Modules\Results\Enums\ResultStatus;
@@ -142,99 +143,132 @@ class ManageResultWorkflowService
     public function submitForReview(User $actor, Result $result): Result
     {
         $this->authorizeActor($actor, PermissionName::EnterResults);
-        $this->guardTransition($result, ResultStatus::Entered);
 
-        $previousStatus = $result->status;
+        return DB::transaction(function () use ($actor, $result) {
+            $locked = Result::query()->whereKey($result->id)->lockForUpdate()->firstOrFail();
+            $this->guardTransition($locked, ResultStatus::Entered);
+            $previousStatus = $locked->status;
 
-        DB::transaction(function () use ($actor, $result, $previousStatus) {
-            $result->forceFill(['status' => ResultStatus::Entered])->save();
+            $locked->forceFill([
+                'status' => ResultStatus::Entered,
+            ])->save();
 
-            $this->auditRecorder->record($actor, AuditAction::ResultSubmittedForReview, $result, [
+            $this->auditRecorder->record($actor, AuditAction::ResultSubmittedForReview, $locked, [
                 'previous_status' => $previousStatus->value,
                 'new_status' => ResultStatus::Entered->value,
             ]);
-        });
 
-        return $result;
+            return $locked->fresh();
+        });
     }
 
     public function requestChanges(User $actor, Result $result, string $reason): Result
     {
         $this->guardReasonProvided($reason, 'reason');
         $this->authorizeActor($actor, PermissionName::ReviewResults);
-        $this->guardTransition($result, ResultStatus::NeedsReview);
 
-        $previousStatus = $result->status;
+        return DB::transaction(function () use ($actor, $result, $reason) {
+            $locked = Result::query()->whereKey($result->id)->lockForUpdate()->firstOrFail();
+            $this->guardTransition($locked, ResultStatus::NeedsReview);
+            $previousStatus = $locked->status;
 
-        DB::transaction(function () use ($actor, $result, $reason, $previousStatus) {
-            $result->forceFill([
+            $locked->forceFill([
                 'status' => ResultStatus::NeedsReview,
                 'reviewed_at' => now(),
             ])->save();
 
-            $this->recordReview($actor, $result, 'changes_requested', trim($reason));
+            $this->recordReview($actor, $locked, 'changes_requested', trim($reason));
 
-            $this->auditRecorder->record($actor, AuditAction::ResultChangesRequested, $result, [
+            $this->auditRecorder->record($actor, AuditAction::ResultChangesRequested, $locked, [
                 'previous_status' => $previousStatus->value,
                 'new_status' => ResultStatus::NeedsReview->value,
                 'reason' => trim($reason),
             ]);
-        });
 
-        return $result;
+            return $locked->fresh();
+        });
     }
 
     public function authorize(User $actor, Result $result): Result
     {
         $this->authorizeActor($actor, PermissionName::AuthorizeResults);
-        $this->guardNotEntrant($actor, $result);
-        $this->guardTransition($result, ResultStatus::Authorized);
-        $this->guardComplete($result);
 
-        $previousStatus = $result->status;
+        return DB::transaction(function () use ($actor, $result) {
+            $locked = Result::query()
+                ->with('orderedExamination')
+                ->whereKey($result->id)
+                ->lockForUpdate()
+                ->firstOrFail();
 
-        DB::transaction(function () use ($actor, $result, $previousStatus) {
-            $result->forceFill([
+            $this->guardNotEntrant($actor, $locked);
+
+            // Replaying an authorization by the same actor is an explicit,
+            // no-op retry: it does not add duplicate review/audit records.
+            if ($locked->status === ResultStatus::Authorized
+                && (int) $locked->authorized_by === (int) $actor->id) {
+                return $locked->fresh();
+            }
+
+            $this->guardTransition($locked, ResultStatus::Authorized);
+            $this->guardComplete($locked);
+
+            $previousStatus = $locked->status;
+            $locked->forceFill([
                 'status' => ResultStatus::Authorized,
                 'authorized_by' => $actor->id,
                 'authorized_at' => now(),
                 'reviewed_at' => now(),
             ])->save();
 
-            $this->recordReview($actor, $result, 'approved');
+            $this->recordReview($actor, $locked, 'approved');
 
-            $this->auditRecorder->record($actor, AuditAction::ResultAuthorized, $result, [
+            $this->auditRecorder->record($actor, AuditAction::ResultAuthorized, $locked, [
                 'previous_status' => $previousStatus->value,
                 'new_status' => ResultStatus::Authorized->value,
             ]);
 
-            $this->orderWorkflow->markWorkItemCompleted($result->orderedExamination, $actor);
-        });
+            $this->orderWorkflow->markWorkItemCompleted($locked->orderedExamination, $actor);
 
-        return $result;
+            $fresh = $locked->fresh();
+            $result->forceFill([
+                'status' => $fresh->status,
+                'authorized_by' => $fresh->authorized_by,
+                'authorized_at' => $fresh->authorized_at,
+                'reviewed_at' => $fresh->reviewed_at,
+            ]);
+
+            return $fresh;
+        });
     }
 
     public function release(User $actor, Result $result): Result
     {
         $this->authorizeActor($actor, PermissionName::ReleaseResults);
-        $this->guardTransition($result, ResultStatus::Released);
-        $this->guardComplete($result);
 
-        $previousStatus = $result->status;
+        return DB::transaction(function () use ($actor, $result) {
+            $locked = Result::query()->whereKey($result->id)->lockForUpdate()->firstOrFail();
+            $this->guardTransition($locked, ResultStatus::Released);
+            $this->guardComplete($locked);
+            $previousStatus = $locked->status;
 
-        DB::transaction(function () use ($actor, $result, $previousStatus) {
-            $result->forceFill([
+            $locked->forceFill([
                 'status' => ResultStatus::Released,
                 'released_at' => now(),
             ])->save();
 
-            $this->auditRecorder->record($actor, AuditAction::ResultReleased, $result, [
+            $this->auditRecorder->record($actor, AuditAction::ResultReleased, $locked, [
                 'previous_status' => $previousStatus->value,
                 'new_status' => ResultStatus::Released->value,
             ]);
-        });
 
-        return $result;
+            $fresh = $locked->fresh();
+            $result->forceFill([
+                'status' => $fresh->status,
+                'released_at' => $fresh->released_at,
+            ]);
+
+            return $fresh;
+        });
     }
 
     public function amend(User $actor, Result $result, string $replacementValue, string $reason): Result
@@ -322,6 +356,17 @@ class ManageResultWorkflowService
         if ($result->validation_status !== 'valid') {
             throw ValidationException::withMessages([
                 'validation_status' => ['Only a valid result can be authorized or released.'],
+            ]);
+        }
+
+        $workItem = $result->orderedExamination;
+        if ($workItem === null
+            || ! in_array($workItem->status, [
+                OrderedExaminationStatus::InProgress,
+                OrderedExaminationStatus::Completed,
+            ], true)) {
+            throw ValidationException::withMessages([
+                'ordered_examination' => ['The specimen/work item is not in a valid state for authorization.'],
             ]);
         }
     }

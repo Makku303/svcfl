@@ -2,6 +2,7 @@
 
 namespace App\Modules\Results\Models;
 
+use App\Modules\Catalog\Models\Examination;
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\Orders\Models\OrderedExamination;
 use App\Modules\Results\Enums\ResultStatus;
@@ -34,6 +35,14 @@ class Result extends Model
         'value',
         'unit',
         'reference_range_snapshot',
+        'critical_threshold_snapshot',
+        'specimen_type_snapshot',
+        'preparation_instructions_snapshot',
+        'clinical_metadata_snapshot',
+        'metadata_snapshot_at',
+        'metadata_missing',
+        'validation_status',
+        'validation_flags',
         'flag',
         'status',
         'entry_source',
@@ -55,6 +64,11 @@ class Result extends Model
     {
         return [
             'entered_at' => 'datetime',
+            'metadata_snapshot_at' => 'datetime',
+            'metadata_missing' => 'boolean',
+            'pre_contract_release' => 'boolean',
+            'clinical_metadata_snapshot' => 'array',
+            'validation_flags' => 'array',
             'authorized_at' => 'datetime',
             'status' => ResultStatus::class,
             'reviewed_at' => 'datetime',
@@ -86,5 +100,59 @@ class Result extends Model
     public function revisions(): HasMany
     {
         return $this->hasMany(ResultRevision::class, 'result_id');
+    }
+
+    /**
+     * Snapshot only metadata values that are currently approved for
+     * the supplied examination at the supplied entry time. This mutates
+     * the model in memory; the caller persists it with the result entry
+     * in the same transaction. Pending-review or expired values are never
+     * copied from the mutable catalog.
+     */
+    public function snapshotApprovedClinicalMetadata(Examination $examination, \DateTimeInterface $at): self
+    {
+        $snapshot = [];
+
+        foreach ([
+            'specimen_type',
+            'preparation_instructions',
+            'reference_range',
+            'critical_threshold',
+        ] as $field) {
+            $approval = $examination->approvedClinicalMetadataAt($field, $at);
+
+            if ($approval === null) {
+                continue;
+            }
+
+            $snapshot[$field] = [
+                'value' => (string) $examination->getAttribute($field),
+                'source' => $approval->source,
+                'approver_id' => $approval->approver_id,
+                'approver_role_label' => $approval->approver_role_label,
+                'effective_from' => $approval->effective_from?->toIso8601String(),
+                'effective_to' => $approval->effective_to?->toIso8601String(),
+            ];
+        }
+
+        $this->forceFill([
+            'clinical_metadata_snapshot' => $snapshot,
+            'reference_range_snapshot' => $snapshot['reference_range']['value'] ?? null,
+            'critical_threshold_snapshot' => $snapshot['critical_threshold']['value'] ?? null,
+            'specimen_type_snapshot' => $snapshot['specimen_type']['value'] ?? null,
+            'preparation_instructions_snapshot' => $snapshot['preparation_instructions']['value'] ?? null,
+            'metadata_snapshot_at' => $at,
+            'metadata_missing' => $snapshot === [],
+        ]);
+
+        return $this;
+    }
+
+    public function isCompleteAndValidForRelease(): bool
+    {
+        return trim((string) $this->value) !== ''
+            && $this->validation_status === 'valid'
+            && ! $this->metadata_missing
+            && ! $this->pre_contract_release;
     }
 }

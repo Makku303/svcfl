@@ -8,6 +8,7 @@ use App\Modules\IdentityAccess\Http\Controllers\StaffAccountController;
 use App\Modules\Orders\Http\Controllers\OrderController;
 use App\Modules\Orders\Http\Controllers\PaymentController;
 use App\Modules\PatientRegistry\Http\Controllers\PatientController;
+use App\Modules\Results\Http\Controllers\ResultController;
 use App\Modules\Specimens\Http\Controllers\SpecimenController;
 use App\Modules\Visits\Http\Controllers\VisitController;
 use Illuminate\Support\Facades\Route;
@@ -109,5 +110,11 @@ Route::prefix('v1')->group(function () {
         Route::post('/specimens/{specimen}/recollect', [SpecimenController::class, 'recollect']);
         Route::get('/specimens/{specimen}/label', [SpecimenController::class, 'label']);
         Route::post('/specimens/{specimen}/label/print-outcome', [SpecimenController::class, 'recordPrintOutcome']);
+
+        // Structured result entry (E1-T1). Provenance and clinical
+        // metadata are set/snapshotted server-side; callers cannot supply
+        // actor, timestamp, source, validation status or snapshot data.
+        Route::post('/results', [ResultController::class, 'store']);
+        Route::post('/ordered-examinations/{orderedExamination}/results', [ResultController::class, 'store']);
     });
 });

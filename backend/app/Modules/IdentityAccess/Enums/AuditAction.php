@@ -68,6 +68,7 @@ enum AuditAction: string
     case SpecimenLabelPrintFailed = 'specimen.label_print_failed';
 
     // Results (B3-T1)
+    case ResultEntered = 'result.entered';
     case ResultSubmittedForReview = 'result.submitted_for_review';
     case ResultChangesRequested = 'result.changes_requested';
     case ResultAuthorized = 'result.authorized';

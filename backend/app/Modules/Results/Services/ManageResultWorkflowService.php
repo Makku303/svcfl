@@ -2,10 +2,12 @@
 
 namespace App\Modules\Results\Services;
 
+use App\Modules\Catalog\Models\Examination;
 use App\Modules\IdentityAccess\Enums\AuditAction;
 use App\Modules\IdentityAccess\Enums\PermissionName;
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\IdentityAccess\Services\RecordAuditEventService;
+use App\Modules\Orders\Models\OrderedExamination;
 use App\Modules\Orders\Services\ManageOrderWorkflowService;
 use App\Modules\Results\Enums\ResultStatus;
 use App\Modules\Results\Models\Result;
@@ -13,6 +15,7 @@ use App\Modules\Results\Models\ResultReview;
 use App\Modules\Results\Models\ResultRevision;
 use App\Modules\Shared\Exceptions\InvalidWorkflowTransitionException;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -38,6 +41,103 @@ class ManageResultWorkflowService
         protected ManageOrderWorkflowService $orderWorkflow,
         protected RecordAuditEventService $auditRecorder,
     ) {}
+
+    /**
+     * Persist a new structured result for one ordered examination.
+     * Caller-supplied provenance is ignored: the authenticated actor,
+     * server time and manual entry source are authoritative.
+     */
+    public function enter(
+        User $actor,
+        OrderedExamination $workItem,
+        array $attributes,
+    ): Result {
+        $this->authorizeActor($actor, PermissionName::EnterResults);
+
+        $value = array_key_exists('value', $attributes) ? $attributes['value'] : null;
+        $unit = array_key_exists('unit', $attributes) ? $attributes['unit'] : null;
+        $flag = array_key_exists('flag', $attributes) ? $attributes['flag'] : null;
+        $value = $value === null ? null : (string) $value;
+        $unit = $unit === null ? null : trim((string) $unit);
+        $flag = $flag === null ? null : trim((string) $flag);
+
+        return DB::transaction(function () use ($actor, $workItem, $value, $unit, $flag) {
+            $lockedWorkItem = OrderedExamination::query()
+                ->with('examination')
+                ->whereKey($workItem->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedWorkItem->result()->exists()) {
+                throw ValidationException::withMessages([
+                    'ordered_examination_id' => ['A result already exists for this ordered examination.'],
+                ]);
+            }
+
+            $enteredAt = now();
+            $result = new Result;
+            $examination = $lockedWorkItem->examination;
+            if ($examination !== null) {
+                $result->snapshotApprovedClinicalMetadata($examination, $enteredAt);
+            } else {
+                $result->forceFill([
+                    'clinical_metadata_snapshot' => [],
+                    'metadata_snapshot_at' => $enteredAt,
+                    'metadata_missing' => true,
+                ]);
+            }
+
+            [$validationStatus, $validationFlags] = $this->validateStructuredValue(
+                $value,
+                $unit,
+                $result->metadata_missing,
+                $examination,
+            );
+
+            $result->forceFill([
+                'ordered_examination_id' => $lockedWorkItem->id,
+                'value' => $value,
+                'unit' => $unit === '' ? null : $unit,
+                'flag' => $flag === '' ? null : $flag,
+                'validation_status' => $validationStatus,
+                'validation_flags' => $validationFlags,
+                'status' => ResultStatus::Draft,
+                'entry_source' => 'manual',
+                'entered_by' => $actor->id,
+                'entered_at' => $enteredAt,
+                'authorized_by' => null,
+                'authorized_at' => null,
+                'reviewed_at' => null,
+                'released_at' => null,
+                'amended_at' => null,
+            ]);
+
+            try {
+                $result->save();
+            } catch (QueryException $exception) {
+                if ($this->isUniqueViolation($exception)) {
+                    throw ValidationException::withMessages([
+                        'ordered_examination_id' => ['A result already exists for this ordered examination.'],
+                    ]);
+                }
+                throw $exception;
+            }
+
+            $this->auditRecorder->record($actor, AuditAction::ResultEntered, $result, [
+                'ordered_examination_id' => $lockedWorkItem->id,
+                'entry_source' => 'manual',
+                'validation_status' => $validationStatus,
+                'metadata_missing' => $result->metadata_missing,
+            ]);
+
+            return $result->fresh();
+        });
+    }
+
+    public function enterResult(User $actor, OrderedExamination $workItem, array $attributes): Result
+    {
+        return $this->enter($actor, $workItem, $attributes);
+    }
 
     public function submitForReview(User $actor, Result $result): Result
     {
@@ -118,6 +218,7 @@ class ManageResultWorkflowService
     {
         $this->authorizeActor($actor, PermissionName::ReleaseResults);
         $this->guardTransition($result, ResultStatus::Released);
+        $this->guardComplete($result);
 
         $previousStatus = $result->status;
 
@@ -213,6 +314,91 @@ class ManageResultWorkflowService
                 'value' => ['A result without a value cannot be authorized.'],
             ]);
         }
+        if ($result->metadata_missing) {
+            throw ValidationException::withMessages([
+                'clinical_metadata' => ['Approved clinical metadata is missing; this result cannot be authorized or released.'],
+            ]);
+        }
+        if ($result->validation_status !== 'valid') {
+            throw ValidationException::withMessages([
+                'validation_status' => ['Only a valid result can be authorized or released.'],
+            ]);
+        }
+    }
+
+    /**
+     * Structural validation only. Reference ranges and thresholds are
+     * free-text snapshot metadata and do not create invented analyte
+     * or plausibility rules. Unit validation uses only an explicitly
+     * configured examination unit.
+     *
+     * @return array{0:string,1:array<int,array<string,string>>}
+     */
+    protected function validateStructuredValue(
+        ?string $value,
+        ?string $unit,
+        bool $metadataMissing,
+        ?Examination $examination,
+    ): array {
+        $flags = [];
+
+        if ($value === null || trim($value) === '') {
+            $flags[] = [
+                'code' => 'value_missing',
+                'field' => 'value',
+                'message' => 'A result value is required.',
+            ];
+        }
+
+        $configuredUnit = $examination?->unit;
+        $configuredUnit = $configuredUnit === null ? null : trim((string) $configuredUnit);
+
+        if ($configuredUnit !== null && $configuredUnit !== '') {
+            if ($unit === null || trim($unit) === '') {
+                $flags[] = [
+                    'code' => 'unit_missing',
+                    'field' => 'unit',
+                    'message' => 'A unit is required by the configured examination.',
+                ];
+            } elseif (strcasecmp(trim($unit), $configuredUnit) !== 0) {
+                $flags[] = [
+                    'code' => 'unit_mismatch',
+                    'field' => 'unit',
+                    'message' => 'The supplied unit does not match the configured examination unit.',
+                ];
+            }
+        }
+
+        if ($metadataMissing) {
+            $flags[] = [
+                'code' => 'metadata_missing',
+                'field' => 'clinical_metadata',
+                'message' => 'No currently approved clinical metadata was available when the result was entered.',
+            ];
+        }
+
+        if (array_filter($flags, fn (array $flag) => $flag['code'] === 'value_missing') !== []) {
+            $status = 'incomplete';
+        } elseif (array_filter($flags, fn (array $flag) => in_array($flag['code'], ['unit_missing', 'unit_mismatch'], true)) !== []) {
+            $status = 'invalid';
+        } elseif ($metadataMissing) {
+            $status = 'missing_metadata';
+        } else {
+            $status = 'valid';
+        }
+
+        return [$status, $flags];
+    }
+
+    protected function isUniqueViolation(QueryException $exception): bool
+    {
+        $code = (string) ($exception->errorInfo[1] ?? '');
+        $message = strtolower($exception->getMessage());
+
+        return $code === '1062'
+            || str_contains($message, 'unique constraint')
+            || str_contains($message, 'duplicate entry')
+            || str_contains($message, 'is not unique');
     }
 
     protected function guardReasonProvided(string $reason, string $field): void

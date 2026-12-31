@@ -2,7 +2,10 @@
 
 namespace Tests\Feature\Modules\Results\Services;
 
+use App\Modules\Catalog\Models\Examination;
+use App\Modules\Catalog\Models\ExaminationClinicalMetadataApproval;
 use App\Modules\IdentityAccess\Enums\RoleName;
+use App\Modules\IdentityAccess\Models\Permission;
 use App\Modules\IdentityAccess\Models\Role;
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\Orders\Enums\OrderedExaminationStatus;
@@ -98,7 +101,7 @@ class ManageResultWorkflowServiceTest extends TestCase
     {
         $entrant = $this->makeUser(RoleName::BenchStaff);
         $entrant->role->permissions()->attach(
-            \App\Modules\IdentityAccess\Models\Permission::query()
+            Permission::query()
                 ->where('name', 'authorize_results')
                 ->firstOrFail()
         );
@@ -176,7 +179,7 @@ class ManageResultWorkflowServiceTest extends TestCase
     {
         $amender = $this->makeUser(RoleName::ResultAuthorizer);
         $amender->role->permissions()->attach(
-            \App\Modules\IdentityAccess\Models\Permission::query()
+            Permission::query()
                 ->where('name', 'amend_results')
                 ->firstOrFail()
         );
@@ -222,5 +225,105 @@ class ManageResultWorkflowServiceTest extends TestCase
         $this->expectException(AuthorizationException::class);
 
         $this->service->submitForReview($cashier, $result);
+    }
+
+    public function test_enter_snapshots_only_current_approved_metadata_and_sets_server_provenance(): void
+    {
+        $entrant = $this->makeUser(RoleName::BenchStaff);
+        $approver = $this->makeUser(RoleName::CatalogAdministrator);
+        $examination = Examination::factory()->create([
+            'reference_range' => '4.0-10.0',
+            'critical_threshold' => null,
+            'unit' => 'mg/dL',
+        ]);
+        ExaminationClinicalMetadataApproval::factory()->create([
+            'examination_id' => $examination->id,
+            'field_name' => 'reference_range',
+            'value_hash' => ExaminationClinicalMetadataApproval::hashValue('4.0-10.0'),
+            'source' => 'Approved LIS protocol',
+            'approver_id' => $approver->id,
+            'effective_from' => now()->subDay(),
+            'effective_to' => null,
+        ]);
+        $workItem = OrderedExamination::factory()->create([
+            'examination_id' => $examination->id,
+        ]);
+
+        $result = $this->service->enter($entrant, $workItem, [
+            'value' => '5.4',
+            'unit' => 'mg/dL',
+            'entry_source' => 'instrument', // Caller provenance is ignored.
+            'entered_by' => $entrant->id + 999,
+        ]);
+
+        $this->assertSame('5.4', $result->value);
+        $this->assertSame('mg/dL', $result->unit);
+        $this->assertSame('manual', $result->entry_source);
+        $this->assertSame($entrant->id, $result->entered_by);
+        $this->assertNotNull($result->entered_at);
+        $this->assertFalse($result->metadata_missing);
+        $this->assertSame('valid', $result->validation_status);
+        $this->assertSame([], $result->validation_flags);
+        $this->assertSame('4.0-10.0', $result->reference_range_snapshot);
+    }
+
+    public function test_enter_marks_missing_metadata_and_blocks_authorization_and_release(): void
+    {
+        $entrant = $this->makeUser(RoleName::BenchStaff);
+        $authorizer = $this->makeUser(RoleName::ResultAuthorizer);
+        $releaser = $this->makeUser(RoleName::ResultReleaseStaff);
+        $examination = Examination::factory()->create(['reference_range' => 'pending clinic value']);
+        $workItem = OrderedExamination::factory()->create(['examination_id' => $examination->id]);
+
+        $result = $this->service->enter($entrant, $workItem, ['value' => '5.4']);
+
+        $this->assertTrue($result->metadata_missing);
+        $this->assertSame('missing_metadata', $result->validation_status);
+        $this->assertContains('metadata_missing', array_column($result->validation_flags, 'code'));
+
+        $this->service->submitForReview($entrant, $result);
+
+        try {
+            $this->service->authorize($authorizer, $result);
+            $this->fail('Expected missing metadata to block authorization.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('clinical_metadata', $exception->errors());
+        }
+
+        try {
+            $this->service->release($releaser, $result);
+            $this->fail('Expected missing metadata to block release.');
+        } catch (InvalidWorkflowTransitionException) {
+            // Draft/entered status is already not releasable.
+        }
+    }
+
+    public function test_enter_marks_incomplete_and_invalid_units_explicitly(): void
+    {
+        $entrant = $this->makeUser(RoleName::BenchStaff);
+        $workItemOne = OrderedExamination::factory()->create();
+        $incomplete = $this->service->enter($entrant, $workItemOne, ['value' => '']);
+        $this->assertSame('incomplete', $incomplete->validation_status);
+        $this->assertContains('value_missing', array_column($incomplete->validation_flags, 'code'));
+
+        $examination = Examination::factory()->create(['unit' => 'mg/dL']);
+        $workItemTwo = OrderedExamination::factory()->create(['examination_id' => $examination->id]);
+        $invalid = $this->service->enter($entrant, $workItemTwo, [
+            'value' => '5.4',
+            'unit' => 'g/L',
+        ]);
+        $this->assertSame('invalid', $invalid->validation_status);
+        $this->assertContains('unit_mismatch', array_column($invalid->validation_flags, 'code'));
+    }
+
+    public function test_duplicate_result_entry_is_rejected(): void
+    {
+        $entrant = $this->makeUser(RoleName::BenchStaff);
+        $workItem = OrderedExamination::factory()->create();
+
+        $this->service->enter($entrant, $workItem, ['value' => '5.4']);
+
+        $this->expectException(ValidationException::class);
+        $this->service->enter($entrant, $workItem, ['value' => '5.5']);
     }
 }

@@ -2,6 +2,9 @@
 
 namespace Tests\Feature\Modules\Results;
 
+use App\Modules\Catalog\Models\Examination;
+use App\Modules\Catalog\Models\ExaminationClinicalMetadataApproval;
+use App\Modules\IdentityAccess\Models\User;
 use App\Modules\Orders\Models\OrderedExamination;
 use App\Modules\Results\Models\Result;
 use App\Modules\Results\Models\ResultReview;
@@ -48,6 +51,80 @@ class ResultModelTest extends TestCase
         $this->expectException(QueryException::class);
 
         Result::factory()->create(['ordered_examination_id' => $result->ordered_examination_id]);
+    }
+
+    public function test_approved_clinical_metadata_is_snapshotted_at_entry_time(): void
+    {
+        $examination = Examination::factory()->create([
+            'reference_range' => '4.0-10.0',
+            'critical_threshold' => null,
+        ]);
+        $approver = User::factory()->create();
+        ExaminationClinicalMetadataApproval::factory()->create([
+            'examination_id' => $examination->id,
+            'field_name' => 'reference_range',
+            'value_hash' => ExaminationClinicalMetadataApproval::hashValue('4.0-10.0'),
+            'source' => 'Approved LIS protocol',
+            'approver_id' => $approver->id,
+            'effective_from' => now()->subDay(),
+            'effective_to' => null,
+        ]);
+
+        $result = Result::factory()->create();
+        $result->snapshotApprovedClinicalMetadata($examination, now())->save();
+        $fresh = $result->fresh();
+
+        $this->assertFalse($fresh->metadata_missing);
+        $this->assertSame('4.0-10.0', $fresh->reference_range_snapshot);
+        $this->assertSame('Approved LIS protocol', $fresh->clinical_metadata_snapshot['reference_range']['source']);
+        $this->assertSame($approver->id, $fresh->clinical_metadata_snapshot['reference_range']['approver_id']);
+        $this->assertNotNull($fresh->metadata_snapshot_at);
+    }
+
+    public function test_unapproved_clinical_metadata_is_never_snapshotted(): void
+    {
+        $examination = Examination::factory()->create([
+            'reference_range' => 'pending clinic value',
+        ]);
+        $result = Result::factory()->create();
+
+        $result->snapshotApprovedClinicalMetadata($examination, now())->save();
+        $fresh = $result->fresh();
+
+        $this->assertTrue($fresh->metadata_missing);
+        $this->assertNull($fresh->reference_range_snapshot);
+        $this->assertSame([], $fresh->clinical_metadata_snapshot);
+    }
+
+    public function test_invalid_incomplete_or_missing_metadata_result_cannot_be_released(): void
+    {
+        foreach ([
+            ['value' => null, 'validation_status' => 'incomplete', 'metadata_missing' => false],
+            ['value' => 'bad', 'validation_status' => 'invalid', 'metadata_missing' => false],
+            ['value' => '5.4', 'validation_status' => 'valid', 'metadata_missing' => true],
+        ] as $attributes) {
+            try {
+                Result::factory()->create(array_merge($attributes, [
+                    'status' => 'released',
+                    'released_at' => now(),
+                ]));
+                $this->fail('Expected invalid released result to be rejected.');
+            } catch (QueryException) {
+                $this->assertTrue(true);
+            }
+        }
+    }
+
+    public function test_pre_contract_release_is_not_valid_for_new_release(): void
+    {
+        $result = Result::factory()->make([
+            'status' => 'released',
+            'metadata_missing' => true,
+            'validation_status' => 'incomplete',
+        ]);
+        $result->forceFill(['pre_contract_release' => true])->save();
+
+        $this->assertFalse($result->fresh()->isCompleteAndValidForRelease());
     }
 
     public function test_result_reviews_are_append_only(): void

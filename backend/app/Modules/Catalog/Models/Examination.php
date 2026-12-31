@@ -123,11 +123,13 @@ class Examination extends Model
 
             if ($value === null || trim((string) $value) === '') {
                 $statuses[$field] = 'not_recorded';
+
                 continue;
             }
 
             if ($this->approvedClinicalMetadataAt($field, $at) !== null) {
                 $statuses[$field] = 'approved';
+
                 continue;
             }
 

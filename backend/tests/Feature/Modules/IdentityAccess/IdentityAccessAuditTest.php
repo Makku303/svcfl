@@ -10,8 +10,8 @@ use App\Modules\IdentityAccess\Models\Role;
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\IdentityAccess\Services\ManageStaffAccountService;
 use Database\Seeders\RolePermissionSeeder;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
 use RuntimeException;
@@ -193,7 +193,7 @@ class IdentityAccessAuditTest extends TestCase
         try {
             $this->service->deactivate($cashier, $target, 'test');
             $this->fail('Expected AuthorizationException.');
-        } catch (\Illuminate\Auth\Access\AuthorizationException) {
+        } catch (AuthorizationException) {
             $this->assertTrue(true);
         }
 

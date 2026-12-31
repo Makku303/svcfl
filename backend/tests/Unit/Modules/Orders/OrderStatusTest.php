@@ -2,8 +2,8 @@
 
 namespace Tests\Unit\Modules\Orders;
 
-use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\OrderedExaminationStatus;
+use App\Modules\Orders\Enums\OrderStatus;
 use App\Modules\Orders\Enums\PaymentStatus;
 use PHPUnit\Framework\TestCase;
 

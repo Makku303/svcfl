@@ -241,14 +241,14 @@ return new class extends Migration
             'payments_integrity_check' => [
                 'payments',
                 "NEW.status IN ('posted', 'reversed')"
-                    ." AND NEW.amount <> 0"
-                    ." AND (NEW.reverses_payment_id IS NULL OR NEW.reverses_payment_id <> NEW.id)",
+                    .' AND NEW.amount <> 0'
+                    .' AND (NEW.reverses_payment_id IS NULL OR NEW.reverses_payment_id <> NEW.id)',
             ],
             'specimens_integrity_check' => [
                 'specimens',
                 "NEW.status IN ('awaiting_collection', 'collected', 'received', 'in_process', 'completed', 'rejected', 'recollection_required')"
                     ." AND (NEW.status <> 'recollection_required' OR (NEW.recollection_required_at IS NOT NULL AND NEW.rejection_reason IS NOT NULL AND trim(NEW.rejection_reason) <> ''))"
-                    ." AND (NEW.replaces_specimen_id IS NULL OR NEW.replaces_specimen_id <> NEW.id)",
+                    .' AND (NEW.replaces_specimen_id IS NULL OR NEW.replaces_specimen_id <> NEW.id)',
             ],
             'results_status_check' => [
                 'results',
@@ -311,8 +311,8 @@ return new class extends Migration
             'payments_integrity_check' => "ALTER TABLE payments ADD CONSTRAINT payments_integrity_check CHECK (status IN ('posted', 'reversed') AND amount <> 0)",
             'specimens_integrity_check' => "ALTER TABLE specimens ADD CONSTRAINT specimens_integrity_check CHECK (status IN ('awaiting_collection', 'collected', 'received', 'in_process', 'completed', 'rejected', 'recollection_required') AND (status <> 'recollection_required' OR (recollection_required_at IS NOT NULL AND rejection_reason IS NOT NULL AND TRIM(rejection_reason) <> '')))",
             'results_status_check' => "ALTER TABLE results ADD CONSTRAINT results_status_check CHECK (status IN ('draft', 'entered', 'needs_review', 'authorized', 'released', 'amended') AND (status <> 'needs_review' OR reviewed_at IS NOT NULL) AND (status <> 'authorized' OR (authorized_by IS NOT NULL AND authorized_at IS NOT NULL)) AND (status <> 'amended' OR amended_at IS NOT NULL))",
-            'order_items_quantity_check' => "ALTER TABLE order_items ADD CONSTRAINT order_items_quantity_check CHECK (quantity > 0)",
-            'package_items_quantity_check' => "ALTER TABLE package_items ADD CONSTRAINT package_items_quantity_check CHECK (quantity > 0)",
+            'order_items_quantity_check' => 'ALTER TABLE order_items ADD CONSTRAINT order_items_quantity_check CHECK (quantity > 0)',
+            'package_items_quantity_check' => 'ALTER TABLE package_items ADD CONSTRAINT package_items_quantity_check CHECK (quantity > 0)',
         ];
     }
 

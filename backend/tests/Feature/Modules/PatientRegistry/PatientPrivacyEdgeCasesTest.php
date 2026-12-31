@@ -9,6 +9,7 @@ use App\Modules\IdentityAccess\Models\Role;
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\PatientRegistry\Models\Patient;
 use App\Modules\PatientRegistry\Models\PatientMerge;
+use App\Modules\PatientRegistry\Policies\PatientPolicy;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -124,7 +125,7 @@ class PatientPrivacyEdgeCasesTest extends TestCase
 
     public function test_non_registration_roles_are_denied_by_patient_policy(): void
     {
-        $policy = app(\App\Modules\PatientRegistry\Policies\PatientPolicy::class);
+        $policy = app(PatientPolicy::class);
         $source = Patient::factory()->create();
         $target = Patient::factory()->create();
 
@@ -183,7 +184,7 @@ class PatientPrivacyEdgeCasesTest extends TestCase
 
     public function test_inactive_registration_lead_is_denied_by_patient_policy(): void
     {
-        $policy = app(\App\Modules\PatientRegistry\Policies\PatientPolicy::class);
+        $policy = app(PatientPolicy::class);
         $patient = Patient::factory()->create();
 
         foreach ([AccountStatus::Suspended, AccountStatus::Deactivated, AccountStatus::PendingActivation] as $status) {

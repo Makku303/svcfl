@@ -139,16 +139,16 @@ return new class extends Migration
             'examination_price_records_check' => [
                 'examination_price_records',
                 'NEW.unit_price >= 0'
-                    ." AND (NEW.effective_to IS NULL OR NEW.effective_from IS NULL OR NEW.effective_to > NEW.effective_from)",
+                    .' AND (NEW.effective_to IS NULL OR NEW.effective_from IS NULL OR NEW.effective_to > NEW.effective_from)',
             ],
             'package_price_records_check' => [
                 'package_price_records',
                 'NEW.unit_price >= 0'
-                    ." AND (NEW.effective_to IS NULL OR NEW.effective_from IS NULL OR NEW.effective_to > NEW.effective_from)",
+                    .' AND (NEW.effective_to IS NULL OR NEW.effective_from IS NULL OR NEW.effective_to > NEW.effective_from)',
             ],
             'package_versions_check' => [
                 'package_versions',
-                "(NEW.effective_to IS NULL OR NEW.effective_from IS NULL OR NEW.effective_to > NEW.effective_from)",
+                '(NEW.effective_to IS NULL OR NEW.effective_from IS NULL OR NEW.effective_to > NEW.effective_from)',
             ],
             'examinations_price_check' => [
                 'examinations',
@@ -157,7 +157,7 @@ return new class extends Migration
             'packages_price_check' => [
                 'packages',
                 'NEW.unit_price >= 0'
-                    ." AND (NEW.effective_to IS NULL OR NEW.effective_from IS NULL OR NEW.effective_to > NEW.effective_from)",
+                    .' AND (NEW.effective_to IS NULL OR NEW.effective_from IS NULL OR NEW.effective_to > NEW.effective_from)',
             ],
         ];
     }
@@ -199,11 +199,11 @@ return new class extends Migration
     private function mysqlCheckDefinitions(): array
     {
         return [
-            'examination_price_records_check' => "ALTER TABLE examination_price_records ADD CONSTRAINT examination_price_records_check CHECK (unit_price >= 0 AND (effective_to IS NULL OR effective_from IS NULL OR effective_to > effective_from))",
-            'package_price_records_check' => "ALTER TABLE package_price_records ADD CONSTRAINT package_price_records_check CHECK (unit_price >= 0 AND (effective_to IS NULL OR effective_from IS NULL OR effective_to > effective_from))",
-            'package_versions_check' => "ALTER TABLE package_versions ADD CONSTRAINT package_versions_check CHECK (effective_to IS NULL OR effective_from IS NULL OR effective_to > effective_from)",
-            'examinations_price_check' => "ALTER TABLE examinations ADD CONSTRAINT examinations_price_check CHECK (unit_price >= 0)",
-            'packages_price_check' => "ALTER TABLE packages ADD CONSTRAINT packages_price_check CHECK (unit_price >= 0 AND (effective_to IS NULL OR effective_from IS NULL OR effective_to > effective_from))",
+            'examination_price_records_check' => 'ALTER TABLE examination_price_records ADD CONSTRAINT examination_price_records_check CHECK (unit_price >= 0 AND (effective_to IS NULL OR effective_from IS NULL OR effective_to > effective_from))',
+            'package_price_records_check' => 'ALTER TABLE package_price_records ADD CONSTRAINT package_price_records_check CHECK (unit_price >= 0 AND (effective_to IS NULL OR effective_from IS NULL OR effective_to > effective_from))',
+            'package_versions_check' => 'ALTER TABLE package_versions ADD CONSTRAINT package_versions_check CHECK (effective_to IS NULL OR effective_from IS NULL OR effective_to > effective_from)',
+            'examinations_price_check' => 'ALTER TABLE examinations ADD CONSTRAINT examinations_price_check CHECK (unit_price >= 0)',
+            'packages_price_check' => 'ALTER TABLE packages ADD CONSTRAINT packages_price_check CHECK (unit_price >= 0 AND (effective_to IS NULL OR effective_from IS NULL OR effective_to > effective_from))',
         ];
     }
 

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Visits\Http\Resources;
 
+use App\Modules\Visits\Enums\VisitStatus;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -49,7 +50,7 @@ class VisitResource extends JsonResource
             'updated_at' => $visit->updated_at?->toISOString(),
             'status_history' => $this->whenLoaded('statusHistories', function () use ($visit) {
                 return $visit->statusHistories->map(function ($entry) {
-                    $status = \App\Modules\Visits\Enums\VisitStatus::tryFrom((string) $entry->status);
+                    $status = VisitStatus::tryFrom((string) $entry->status);
 
                     return [
                         'id' => $entry->id,

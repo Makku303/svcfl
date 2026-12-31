@@ -5,6 +5,7 @@ namespace Tests\Feature\Modules\Catalog;
 use App\Modules\Catalog\Models\Examination;
 use App\Modules\Catalog\Models\Package;
 use App\Modules\Catalog\Models\PackageItem;
+use App\Modules\Catalog\Models\PackageVersion;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -54,7 +55,7 @@ class CatalogModelTest extends TestCase
         // enforced by ManageCatalogService::resolveComponents.
         $package = Package::factory()->create();
         $examination = Examination::factory()->create();
-        $version = \App\Modules\Catalog\Models\PackageVersion::factory()->create([
+        $version = PackageVersion::factory()->create([
             'package_id' => $package->id,
         ]);
         PackageItem::factory()->create([

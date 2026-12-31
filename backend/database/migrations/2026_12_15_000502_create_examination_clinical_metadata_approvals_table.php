@@ -91,8 +91,8 @@ return new class extends Migration
                 'examination_clinical_metadata_approvals',
                 "NEW.field_name IN ('specimen_type', 'preparation_instructions', 'reference_range', 'critical_threshold')"
                     ." AND length(NEW.value_hash) = 64 AND NEW.value_hash NOT GLOB '*[^0-9a-f]*'"
-                    ." AND length(trim(NEW.source)) > 0 AND length(trim(NEW.approver_role_label)) > 0"
-                    ." AND (NEW.effective_to IS NULL OR NEW.effective_from IS NULL OR NEW.effective_to > NEW.effective_from)",
+                    .' AND length(trim(NEW.source)) > 0 AND length(trim(NEW.approver_role_label)) > 0'
+                    .' AND (NEW.effective_to IS NULL OR NEW.effective_from IS NULL OR NEW.effective_to > NEW.effective_from)',
             ],
         ];
     }

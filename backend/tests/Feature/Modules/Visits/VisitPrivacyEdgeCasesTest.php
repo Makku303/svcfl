@@ -9,6 +9,7 @@ use App\Modules\IdentityAccess\Models\Role;
 use App\Modules\IdentityAccess\Models\User;
 use App\Modules\PatientRegistry\Models\Patient;
 use App\Modules\Visits\Models\Visit;
+use App\Modules\Visits\Policies\VisitPolicy;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -111,7 +112,7 @@ class VisitPrivacyEdgeCasesTest extends TestCase
 
     public function test_non_registration_roles_are_denied_by_visit_policy(): void
     {
-        $policy = app(\App\Modules\Visits\Policies\VisitPolicy::class);
+        $policy = app(VisitPolicy::class);
         $visit = Visit::factory()->create();
 
         foreach (['administrator', 'cashier', 'collection_staff', 'bench_staff', 'result_reviewer', 'result_authorizer', 'result_release_staff', 'catalog_administrator', 'auditor'] as $roleName) {
@@ -168,7 +169,7 @@ class VisitPrivacyEdgeCasesTest extends TestCase
 
     public function test_inactive_registration_lead_is_denied_by_visit_policy(): void
     {
-        $policy = app(\App\Modules\Visits\Policies\VisitPolicy::class);
+        $policy = app(VisitPolicy::class);
         $visit = Visit::factory()->create();
 
         foreach ([AccountStatus::Suspended, AccountStatus::Deactivated, AccountStatus::PendingActivation] as $status) {

@@ -12,12 +12,14 @@ use App\Modules\Orders\Models\OrderedExamination;
 use App\Modules\Orders\Services\ManageOrderWorkflowService;
 use App\Modules\Results\Enums\ResultStatus;
 use App\Modules\Results\Models\Result;
+use App\Modules\Results\Models\ResultRelease;
 use App\Modules\Results\Models\ResultReview;
 use App\Modules\Results\Models\ResultRevision;
 use App\Modules\Shared\Exceptions\InvalidWorkflowTransitionException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -25,10 +27,9 @@ use Illuminate\Validation\ValidationException;
  *
  * Enforces the ResultStatus machine transactionally: entry submission,
  * review decisions, authorization (never by the entrant — A1-D06),
- * release, and amendment. Released values are immutable; corrections
- * create a ResultRevision and move the result to amended, requiring
- * re-authorization before a new release (E4). Review criteria are
- * gated (A1-D06 checklist, E2); report snapshots and delivery are E3.
+ * release, and amendment. Each release stores an immutable report base
+ * and attributable release event; corrections create a ResultRevision
+ * and require re-authorization before a new release (E4).
  *
  * Audit (B3-T1): each committed transition emits an append-only audit
  * event inside the same transaction. Clinical result values are never
@@ -247,18 +248,48 @@ class ManageResultWorkflowService
 
         return DB::transaction(function () use ($actor, $result) {
             $locked = Result::query()->whereKey($result->id)->lockForUpdate()->firstOrFail();
+
+            if ($locked->status === ResultStatus::Released) {
+                if (! $locked->releases()->exists()) {
+                    throw ValidationException::withMessages([
+                        'result' => ['This released result has no immutable report snapshot and cannot be replayed.'],
+                    ]);
+                }
+
+                return $locked->fresh();
+            }
+
             $this->guardTransition($locked, ResultStatus::Released);
+            $workItem = OrderedExamination::query()
+                ->whereKey($locked->ordered_examination_id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $locked->setRelation('orderedExamination', $workItem);
             $this->guardComplete($locked);
-            $previousStatus = $locked->status;
+            $this->guardReleaseEligibility($locked);
+
+            $releasedAt = now();
+            $releaseNumber = (int) $locked->releases()->max('release_number') + 1;
+            $release = ResultRelease::query()->create([
+                'result_id' => $locked->id,
+                'release_number' => $releaseNumber,
+                'release_reference' => (string) Str::uuid(),
+                'released_by' => $actor->id,
+                'released_at' => $releasedAt,
+                'report_snapshot' => $this->buildReportSnapshot($locked),
+            ]);
 
             $locked->forceFill([
                 'status' => ResultStatus::Released,
-                'released_at' => now(),
+                'released_at' => $releasedAt,
             ])->save();
 
             $this->auditRecorder->record($actor, AuditAction::ResultReleased, $locked, [
-                'previous_status' => $previousStatus->value,
+                'previous_status' => ResultStatus::Authorized->value,
                 'new_status' => ResultStatus::Released->value,
+                'release_id' => $release->id,
+                'release_reference' => $release->release_reference,
+                'release_number' => $releaseNumber,
             ]);
 
             $fresh = $locked->fresh();
@@ -269,6 +300,53 @@ class ManageResultWorkflowService
 
             return $fresh;
         });
+    }
+
+    protected function guardReleaseEligibility(Result $result): void
+    {
+        if (! $result->isCompleteAndValidForRelease()) {
+            throw ValidationException::withMessages([
+                'result' => ['Only a complete, valid, authorized result can be released.'],
+            ]);
+        }
+
+        if ($result->authorized_by === null
+            || $result->authorized_at === null
+            || (int) $result->authorized_by === (int) $result->entered_by) {
+            throw ValidationException::withMessages([
+                'authorization' => ['A separately authorized result is required before release.'],
+            ]);
+        }
+
+        if ($result->orderedExamination?->status !== OrderedExaminationStatus::Completed) {
+            throw ValidationException::withMessages([
+                'ordered_examination' => ['The ordered examination must be completed before release.'],
+            ]);
+        }
+    }
+
+    /**
+     * This internal, immutable base is not a final report specification.
+     * Report fields and download access remain gated by E3-T1 approvals.
+     *
+     * @return array<string, mixed>
+     */
+    protected function buildReportSnapshot(Result $result): array
+    {
+        return [
+            'schema_version' => 1,
+            'result' => [
+                'id' => $result->id,
+                'ordered_examination_id' => $result->ordered_examination_id,
+                'description_snapshot' => $result->orderedExamination?->description_snapshot,
+                'value' => $result->value,
+                'unit' => $result->unit,
+                'flag' => $result->flag,
+                'clinical_metadata_snapshot' => $result->clinical_metadata_snapshot,
+                'authorized_by' => $result->authorized_by,
+                'authorized_at' => $result->authorized_at?->toISOString(),
+            ],
+        ];
     }
 
     public function amend(User $actor, Result $result, string $replacementValue, string $reason): Result

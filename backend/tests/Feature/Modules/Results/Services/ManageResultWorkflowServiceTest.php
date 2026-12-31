@@ -4,7 +4,9 @@ namespace Tests\Feature\Modules\Results\Services;
 
 use App\Modules\Catalog\Models\Examination;
 use App\Modules\Catalog\Models\ExaminationClinicalMetadataApproval;
+use App\Modules\IdentityAccess\Enums\AuditAction;
 use App\Modules\IdentityAccess\Enums\RoleName;
+use App\Modules\IdentityAccess\Models\AuditEvent;
 use App\Modules\IdentityAccess\Models\Permission;
 use App\Modules\IdentityAccess\Models\Role;
 use App\Modules\IdentityAccess\Models\User;
@@ -12,6 +14,7 @@ use App\Modules\Orders\Enums\OrderedExaminationStatus;
 use App\Modules\Orders\Models\OrderedExamination;
 use App\Modules\Results\Enums\ResultStatus;
 use App\Modules\Results\Models\Result;
+use App\Modules\Results\Models\ResultRelease;
 use App\Modules\Results\Services\ManageResultWorkflowService;
 use App\Modules\Shared\Exceptions\InvalidWorkflowTransitionException;
 use Database\Seeders\RolePermissionSeeder;
@@ -73,6 +76,103 @@ class ManageResultWorkflowServiceTest extends TestCase
         $fresh = $result->fresh();
         $this->assertSame(ResultStatus::Released, $fresh->status);
         $this->assertNotNull($fresh->released_at);
+        $release = $fresh->releases()->firstOrFail();
+        $this->assertSame($releaser->id, $release->released_by);
+        $this->assertSame($fresh->released_at->toISOString(), $release->released_at->toISOString());
+        $this->assertSame('5.4', $release->report_snapshot['result']['value']);
+        $this->assertSame($fresh->authorized_at->toISOString(), $release->report_snapshot['result']['authorized_at']);
+    }
+
+    public function test_releasing_an_already_released_result_reuses_its_immutable_release(): void
+    {
+        $entrant = $this->makeUser(RoleName::BenchStaff);
+        $authorizer = $this->makeUser(RoleName::ResultAuthorizer);
+        $releaser = $this->makeUser(RoleName::ResultReleaseStaff);
+        $workItem = OrderedExamination::factory()->create(['status' => OrderedExaminationStatus::InProgress]);
+        $result = Result::factory()->create([
+            'ordered_examination_id' => $workItem->id,
+            'status' => ResultStatus::Entered,
+            'entered_by' => $entrant->id,
+            'value' => '5.4',
+            'validation_status' => 'valid',
+            'metadata_missing' => false,
+        ]);
+
+        $this->service->authorize($authorizer, $result);
+        $this->service->release($releaser, $result);
+        $original = $result->fresh()->releases()->firstOrFail();
+
+        $this->service->release($releaser, $result->fresh());
+
+        $this->assertSame(1, ResultRelease::query()->where('result_id', $result->id)->count());
+        $this->assertSame($original->release_reference, $result->fresh()->releases()->firstOrFail()->release_reference);
+        $releaseEvents = AuditEvent::query()
+            ->where('entity_type', Result::class)
+            ->where('entity_id', $result->id)
+            ->where('action', AuditAction::ResultReleased->value)
+            ->get();
+        $this->assertCount(1, $releaseEvents);
+        $this->assertSame($original->id, $releaseEvents->first()->details['release_id']);
+    }
+
+    public function test_actor_without_release_permission_cannot_release_a_result(): void
+    {
+        $cashier = $this->makeUser(RoleName::Cashier);
+        $result = Result::factory()->create([
+            'status' => ResultStatus::Entered,
+        ]);
+
+        $this->expectException(AuthorizationException::class);
+
+        $this->service->release($cashier, $result);
+    }
+
+    public function test_result_release_snapshot_cannot_be_updated_or_deleted(): void
+    {
+        $entrant = $this->makeUser(RoleName::BenchStaff);
+        $authorizer = $this->makeUser(RoleName::ResultAuthorizer);
+        $releaser = $this->makeUser(RoleName::ResultReleaseStaff);
+        $workItem = OrderedExamination::factory()->create(['status' => OrderedExaminationStatus::InProgress]);
+        $result = Result::factory()->create([
+            'ordered_examination_id' => $workItem->id,
+            'status' => ResultStatus::Entered,
+            'entered_by' => $entrant->id,
+            'value' => '5.4',
+            'validation_status' => 'valid',
+            'metadata_missing' => false,
+        ]);
+
+        $this->service->authorize($authorizer, $result);
+        $this->service->release($releaser, $result);
+        $release = $result->fresh()->releases()->firstOrFail();
+
+        try {
+            $release->update(['report_snapshot' => ['result' => ['value' => 'tampered']]]);
+            $this->fail('Expected RuntimeException on result release update.');
+        } catch (\RuntimeException) {
+            $this->assertTrue(true);
+        }
+
+        try {
+            ResultRelease::query()
+                ->whereKey($release->id)
+                ->update(['report_snapshot' => json_encode(['result' => ['value' => 'tampered']])]);
+            $this->fail('Expected RuntimeException on result release mass update.');
+        } catch (\RuntimeException) {
+            $this->assertTrue(true);
+        }
+
+        $this->assertSame('5.4', $release->fresh()->report_snapshot['result']['value']);
+
+        try {
+            ResultRelease::query()->whereKey($release->id)->delete();
+            $this->fail('Expected RuntimeException on result release mass delete.');
+        } catch (\RuntimeException) {
+            $this->assertTrue(true);
+        }
+
+        $this->expectException(\RuntimeException::class);
+        $release->delete();
     }
 
     public function test_draft_result_cannot_be_authorized_or_released_directly(): void

@@ -74,6 +74,10 @@ enum AuditAction: string
     case ResultAuthorized = 'result.authorized';
     case ResultReleased = 'result.released';
     case ResultAmended = 'result.amended';
+    case ResultDeliveryAttempted = 'result.delivery_attempted';
+    case ResultDeliverySucceeded = 'result.delivery_succeeded';
+    case ResultDeliveryFailed = 'result.delivery_failed';
+    case ResultDeliveryRetryScheduled = 'result.delivery_retry_scheduled';
 
     // Patients (C1-T1): registration and authorized duplicate merge.
     // Details carry patient ids and the staff-supplied merge reason

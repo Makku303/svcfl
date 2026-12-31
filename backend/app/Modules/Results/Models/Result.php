@@ -102,6 +102,16 @@ class Result extends Model
         return $this->hasMany(ResultRevision::class, 'result_id');
     }
 
+    public function releases(): HasMany
+    {
+        return $this->hasMany(ResultRelease::class, 'result_id');
+    }
+
+    public function deliveryAttempts(): HasMany
+    {
+        return $this->hasMany(ResultDeliveryAttempt::class, 'result_id');
+    }
+
     /**
      * Snapshot only metadata values that are currently approved for
      * the supplied examination at the supplied entry time. This mutates

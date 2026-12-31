@@ -9,6 +9,7 @@ use App\Modules\Orders\Http\Controllers\OrderController;
 use App\Modules\Orders\Http\Controllers\PaymentController;
 use App\Modules\PatientRegistry\Http\Controllers\PatientController;
 use App\Modules\Results\Http\Controllers\ResultController;
+use App\Modules\Results\Http\Controllers\ResultDeliveryController;
 use App\Modules\Specimens\Http\Controllers\SpecimenController;
 use App\Modules\Visits\Http\Controllers\VisitController;
 use Illuminate\Support\Facades\Route;
@@ -122,5 +123,9 @@ Route::prefix('v1')->group(function () {
         Route::post('/results/{result}/request-changes', [ResultController::class, 'requestChanges']);
         Route::post('/results/{result}/authorize', [ResultController::class, 'authorize']);
         Route::get('/results/{result}/reviews', [ResultController::class, 'reviews']);
+        Route::get('/results/{result}/deliveries', [ResultDeliveryController::class, 'index']);
+        Route::post('/results/{result}/deliveries', [ResultDeliveryController::class, 'start']);
+        Route::post('/results/{result}/deliveries/{attempt}/outcome', [ResultDeliveryController::class, 'outcome']);
+        Route::post('/results/{result}/deliveries/{attempt}/retry', [ResultDeliveryController::class, 'retry']);
     });
 });

@@ -54,7 +54,7 @@ For review, the minimum-content candidate is the approved patient/visit identifi
 |---|---|---|
 | Release prerequisites and handover method approved by clinic and privacy owners | **Partially met; owner confirmation outstanding.** A1-D09 records the patient/representative recipient, in-person check, and baseline channels as approved on 2026-12-11. The approval history identifies project-owner approval, but no named privacy-owner sign-off is recorded. Exact report fields and the in-system download access model are also unspecified. |
 | Each decision is recorded | **Met for the existing baseline; outstanding details are explicit gates.** A1-D09 is the canonical decision record; this package records the open report/download details and their owners. No clinic-specific rule is inferred for those details. |
-| No channel is enabled without approval | **Policy gate defined; implementation not verified by this package.** In-person print and in-system download are the recorded baseline channels. Any additional electronic channel requires channel-specific approval; release remains blocked pending the end-to-end gate above. |
+| No channel is enabled without approval | **Policy gate defined; activation remains blocked.** E3-T2 adds an internal immutable release base but exposes no release, report, or delivery endpoint. In-person print and in-system download remain gated on the outstanding approvals and end-to-end validation; any additional electronic channel requires channel-specific approval. See [E3-T2](./E3-T2-IMPLEMENT-AUTHORIZED-RELEASE-AND-IMMUTABLE-REPORT.md). |
 
 ## Outstanding owner actions
 

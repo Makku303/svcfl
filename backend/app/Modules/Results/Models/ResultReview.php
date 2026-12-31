@@ -13,9 +13,9 @@ use RuntimeException;
  * Results (B2-T1): append-only review/authorization history.
  *
  * Mirrors the AuditEvent precedent: no updated_at column, and updates
- * or deletes throw, preserving review history (A1-D06). decision is a
- * provisional free string (approved/rejected); final values and
- * review criteria are B2-T2/E2 (A1-D06 gated).
+ * or deletes throw, preserving review history (A1-D06/E2-T1).
+ * Decisions are append-only and preserve reviewer, decision, reason,
+ * and timestamp attribution.
  */
 class ResultReview extends Model
 {

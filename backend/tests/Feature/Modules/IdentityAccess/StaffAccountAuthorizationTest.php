@@ -7,6 +7,7 @@ use App\Modules\IdentityAccess\Models\Role;
 use App\Modules\IdentityAccess\Models\User;
 use Database\Seeders\RolePermissionSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class StaffAccountAuthorizationTest extends TestCase
@@ -16,6 +17,10 @@ class StaffAccountAuthorizationTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        Http::fake([
+            'https://api.pwnedpasswords.com/range/*' => Http::response('', 200),
+        ]);
 
         $this->seed(RolePermissionSeeder::class);
     }
@@ -59,7 +64,7 @@ class StaffAccountAuthorizationTest extends TestCase
             ->postJson('/api/v1/staff-accounts', [
                 'name' => 'New Staff',
                 'email' => 'new-staff@example.com',
-                'password' => 'Str0ng!Passw0rd',
+                'password' => 'weak',
                 'role' => 'cashier',
             ])
             ->assertForbidden();
@@ -110,7 +115,7 @@ class StaffAccountAuthorizationTest extends TestCase
             ->postJson('/api/v1/staff-accounts', [
                 'name' => 'Bench One',
                 'email' => 'bench1@example.com',
-                'password' => 'Str0ng!Passw0rd',
+                'password' => 'Unique!StaffTestPass2026',
                 'role' => 'bench_staff',
             ])
             ->assertCreated()
@@ -220,7 +225,7 @@ class StaffAccountAuthorizationTest extends TestCase
             ->postJson('/api/v1/staff-accounts', [
                 'name' => 'Bad Role',
                 'email' => 'badrole@example.com',
-                'password' => 'Str0ng!Passw0rd',
+                'password' => 'Unique!StaffTestPass2026',
                 'role' => 'superuser',
             ])
             ->assertUnprocessable()

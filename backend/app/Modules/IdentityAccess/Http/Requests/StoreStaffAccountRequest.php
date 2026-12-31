@@ -3,6 +3,7 @@
 namespace App\Modules\IdentityAccess\Http\Requests;
 
 use App\Modules\IdentityAccess\Enums\RoleName;
+use App\Modules\IdentityAccess\Models\User;
 use App\Modules\IdentityAccess\Support\PasswordPolicy;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
@@ -11,10 +12,7 @@ class StoreStaffAccountRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        // Authorization is enforced by UserPolicy via the service layer
-        // (ManageStaffAccountService::createStaffAccount). Returning true
-        // here lets the service produce the canonical 403.
-        return true;
+        return $this->user()?->can('create', User::class) ?? false;
     }
 
     /**

@@ -11,15 +11,15 @@ use App\Modules\IdentityAccess\Models\User;
 use App\Modules\IdentityAccess\Services\RecordAuditEventService;
 use App\Modules\Orders\Enums\OrderedExaminationStatus;
 use App\Modules\Orders\Enums\OrderStatus;
-use App\Modules\Orders\Enums\PaymentStatus;
 use App\Modules\Orders\Models\Order;
 use App\Modules\Orders\Models\OrderedExamination;
-use App\Modules\Orders\Models\Payment;
+use App\Modules\Orders\Models\OrderItem;
 use App\Modules\Orders\Services\ManageOrderWorkflowService;
 use App\Modules\Orders\Services\ManagePaymentWorkflowService;
 use App\Modules\Results\Enums\ResultStatus;
 use App\Modules\Results\Models\Result;
 use App\Modules\Results\Services\ManageResultWorkflowService;
+use App\Modules\Specimens\Enums\SpecimenRejectionReason;
 use App\Modules\Specimens\Enums\SpecimenStatus;
 use App\Modules\Specimens\Models\Specimen;
 use App\Modules\Specimens\Services\ManageSpecimenWorkflowService;
@@ -179,13 +179,20 @@ class WorkflowAuditEventsTest extends TestCase
     public function test_payment_reversal_is_audited_against_the_original_payment(): void
     {
         $cashier = $this->makeUser(RoleName::Cashier);
-        $payment = Payment::factory()->create([
-            'amount' => 250.00,
-            'status' => PaymentStatus::Posted,
-            'received_by' => $cashier->id,
+        $order = Order::factory()->create();
+        $item = OrderItem::factory()->create([
+            'order_id' => $order->id,
+            'line_total_snapshot' => '250.00',
+        ]);
+        $service = app(ManagePaymentWorkflowService::class);
+        $payment = $service->post($cashier, $order, [
+            'idempotency_key' => 'workflow-audit-reversal-source',
+            'method' => 'cash',
+            'reference' => 'cash-audit-payment',
+            'allocations' => [['order_item_id' => $item->id, 'amount' => '250.00']],
         ]);
 
-        $reversal = app(ManagePaymentWorkflowService::class)->reverse($cashier, $payment, 'Charged twice');
+        $reversal = $service->reverse($cashier, $payment, 'Charged twice', 'cash-audit-reversal');
 
         $event = $this->auditFor($payment, AuditAction::PaymentReversed);
         $this->assertNotNull($event);
@@ -230,10 +237,10 @@ class WorkflowAuditEventsTest extends TestCase
         $this->assertSame('collected', $received->details['previous_status']);
         $this->assertSame('received', $received->details['new_status']);
 
-        $service->reject($collector, $specimen, 'Haemolysed sample');
+        $service->reject($collector, $specimen, SpecimenRejectionReason::Hemolyzed);
         $rejected = $this->auditFor($specimen, AuditAction::SpecimenRejected);
         $this->assertNotNull($rejected);
-        $this->assertSame('Haemolysed sample', $rejected->details['reason']);
+        $this->assertSame(SpecimenRejectionReason::Hemolyzed->value, $rejected->details['reason_code']);
 
         $recollection = $service->recollect($collector, $specimen, [
             'accession_number' => 'ACC-RECOLLECT-0001',

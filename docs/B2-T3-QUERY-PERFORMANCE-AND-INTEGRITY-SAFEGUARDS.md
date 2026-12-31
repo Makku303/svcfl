@@ -30,6 +30,8 @@ Both specimen indexes are needed because collection and receipt are separate att
 
 The migration adds database-level backstops for invariants the B2-T2 enums/services already enforce, following the B2-T1 `order_items` precedent: SQLite `BEFORE INSERT/UPDATE` triggers with `RAISE(ABORT)` (test database) and MySQL `CHECK` constraints (production; enforced on MySQL 8.0.16+). Other drivers rely on the B2-T2 services, as documented in the migration. Every rule was verified against the services and the existing suite, which factory-creates rows directly in intermediate states; only rules that hold for every legitimate row are enforced.
 
+SQLite foreign-key column migrations can rebuild a table and remove its triggers. Migration `2026_12_31_000006_restore_sqlite_workflow_integrity_triggers` reinstalls the ordered-work-item and payment trigger pairs after those schema changes; the safeguard tests verify the constraints remain active after a fresh full migration.
+
 **Status value domains** (exactly the B2-T2 enum values):
 
 - `visits.status` ∈ (`checked_in`, `in_progress`, `completed`, `cancelled`)
